@@ -170,8 +170,10 @@ open http://localhost:3000
 Persistence:
 - **Dagster metadata** resides in the named volume `postgres_data`.
 - **Connector state** (DuckDB warehouse + I14Y state files) resides via a **bind mount** on the host — the container thus uses the same files as a local `dagster dev`. The host paths are configurable via `.env`:
-  - `HOST_STATE_DIR` (default `./data/state`) → `/mnt/state` in the container (`CONNECTOR_DATA_DIR`)
-  - `HOST_DUCKDB_DIR` (default `.`, repo root) + `DUCKDB_FILENAME` (default `metadata.duckdb`) → `/mnt/duckdb/<file>` in the container (`DUCKDB_PATH`)
+  - `HOST_STATE_DIR` (`.env.example`: `./.data/state`) → `/mnt/state` in the container (`CONNECTOR_DATA_DIR`)
+  - `HOST_DUCKDB_DIR` (`.env.example`: `./.data`) + `DUCKDB_FILENAME` (default `metadata.duckdb`) → `/mnt/duckdb/<file>` in the container (`DUCKDB_PATH`)
+
+  Set both explicitly. If they are unset, compose falls back to `./data` (state) and `.` (repo root, DuckDB), which differ from the local defaults. These fallbacks are kept only so existing deployments keep their mounts.
 
 The app secrets come from `.env`; Postgres credentials can be overridden via `DAGSTER_PG_*`.
 
@@ -235,11 +237,11 @@ ops:
 
 ### Results
 
-The results reside in the local DuckDB warehouse (default `data/metadata.duckdb`, configurable via `DUCKDB_PATH`):
+The results reside in the local DuckDB warehouse (default `.data/metadata.duckdb`, configurable via `DUCKDB_PATH`):
 - Dataset `<source>_raw` — raw data from the respective source (one table per dlt resource)
 - Dataset `i14y_dcat` — transformed data in DCAT format (all sources, one table per resource)
 
-Remote state is persisted per (source, resource) in `data/state/<source>_<resource>_ids.json` (mapping source ID → I14Y UUID, including `modified` timestamp and `transform_version`).
+Remote state is persisted per (source, resource) in `.data/state/<source>_<resource>_ids.json` (default, configurable via `CONNECTOR_DATA_DIR`; mapping source ID → I14Y UUID, including `modified` timestamp and `transform_version`).
 
 ## Regenerating the I14Y models
 

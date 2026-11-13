@@ -18,20 +18,20 @@ def state_dir() -> Path:
     """Directory holding the per-resource remote-ID state files.
 
     Override via ``CONNECTOR_DATA_DIR`` to put them on a persistent
-    volume in a containerised deployment; defaults to ``data/state/``
+    volume in a containerised deployment; defaults to ``.data/state/``
     in the working directory for local use.
     """
-    return Path(os.environ.get("CONNECTOR_DATA_DIR", "data/state"))
+    return Path(os.environ.get("CONNECTOR_DATA_DIR", ".data/state"))
 
 
 def duckdb_path() -> str:
     """Location of the local DuckDB warehouse.
 
     Override via ``DUCKDB_PATH`` to point at a persistent volume in a
-    containerised deployment; defaults to a file in the working
-    directory for local/CLI use.
+    containerised deployment; defaults to ``.data/metadata.duckdb`` in
+    the working directory for local/CLI use.
     """
-    return os.environ.get("DUCKDB_PATH", "data/metadata.duckdb")
+    return os.environ.get("DUCKDB_PATH", ".data/metadata.duckdb")
 
 
 def dataspot_web_base() -> tuple[str, str] | None:

@@ -57,8 +57,12 @@ services:
       DUCKDB_PATH: /mnt/duckdb/${DUCKDB_FILENAME:-metadata.duckdb}
       CONNECTOR_DATA_DIR: /mnt/state
     volumes:
-      # Host paths are configurable via .env; defaults reuse the in-repo
-      # locations (./data for the state files, repo root for the DuckDB).
+      # Host paths are configurable via .env; .env.example points them at
+      # ./.data, where a bare `dagster dev` keeps its files. The fallbacks
+      # below (./data for the state files, repo root for the DuckDB) only
+      # apply when the variables are unset. Do NOT change them: a deployment
+      # relying on them would silently mount an empty directory, and the
+      # next sync would publish everything a second time.
       - ${HOST_STATE_DIR:-./data}:/mnt/state
       - ${HOST_DUCKDB_DIR:-.}:/mnt/duckdb
     depends_on:

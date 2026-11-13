@@ -11,6 +11,7 @@ __pycache__
 # environment-specific (the I14Y UUID state files belong to whatever
 # environment they were produced against) and live on volumes in prod.
 data/
+.data/
 *.duckdb
 *.duckdb.wal
 
