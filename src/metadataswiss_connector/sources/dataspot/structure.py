@@ -44,10 +44,32 @@ def build_dataset_shacl_turtle(
     )
 
 
+def is_direct_enumeration(row: dict) -> bool:
+    """Whether the composition links a code list directly, without an attribute.
+
+    The extract then stores the enumeration as both attribute and
+    datatype, so the two ids coincide.
+    """
+    return (
+        row.get("datatype_kind") == DATATYPE_KIND_ENUMERATION
+        and row.get("attribute_id") is not None
+        and row.get("attribute_id") == row.get("datatype_id")
+    )
+
+
+def _path_iri(row: dict) -> str:
+    # No attribute exists for a directly linked code list, and the same
+    # list may be used for several fields of one dataset, so the
+    # composition is the only thing that identifies the field.
+    if is_direct_enumeration(row):
+        return f"{SOURCES__DATASPOT__BASE_URL}/compositions/{row['composition_id']}"
+    return f"{SOURCES__DATASPOT__BASE_URL}/attributes/{row['attribute_id']}"
+
+
 def _to_structure_component(row: dict) -> StructureComponent:
     """Map one Dataspot row to a neutral ``StructureComponent``."""
     component: StructureComponent = {
-        "path_iri": f"{SOURCES__DATASPOT__BASE_URL}/attributes/{row['attribute_id']}",
+        "path_iri": _path_iri(row),
         "name": row.get("composition_label") or row.get("attribute_label"),
         "description": (
             row.get("composition_description") or row.get("attribute_description")

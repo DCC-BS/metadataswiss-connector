@@ -21,7 +21,13 @@ from metadataswiss_connector.resources import (
     i14y_client_from_env,
     raw_pipeline_for,
 )
-from metadataswiss_connector.sync import SyncResult, active_id_map, sync
+from metadataswiss_connector.sync import (
+    ReconcileResult,
+    SyncResult,
+    active_id_map,
+    reconcile,
+    sync,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -118,4 +124,35 @@ def publish_resource(
             records,
             kind=spec.kind,
             state_path=state_path(source.name, resource_name),
+        )
+
+
+def reconcile_resource(
+    source: CatalogSource,
+    resource_name: str,
+    *,
+    dry_run: bool = True,
+    delete_duplicates: bool = False,
+    log: logging.Logger | None = None,
+) -> ReconcileResult:
+    """Re-align one resource's state file with what is published on I14Y.
+
+    Matches the publisher's I14Y records against the currently
+    transformed records plus the existing state entries; see
+    ``sync.reconcile_records`` for the rules. Run the transform first so
+    records that were published elsewhere but never seen by this state
+    file are recognised as owned.
+    """
+    spec = source.resources[resource_name]
+    publisher = source.publisher or I14YConfig.from_env().publisher
+    records = read_transformed(resource_name)
+    with i14y_client_from_env(logger=log) as client:
+        return reconcile(
+            client,
+            records,
+            kind=spec.kind,
+            state_path=state_path(source.name, resource_name),
+            publisher_identifier=publisher,
+            dry_run=dry_run,
+            delete_duplicates=delete_duplicates,
         )

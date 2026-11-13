@@ -8,6 +8,7 @@ import logging
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import ClassVar, Generic, Iterator, TypeVar
 from uuid import UUID
 
@@ -129,6 +130,33 @@ class I14YError(Exception):
         self.detail = detail
         self.response = response
         super().__init__(f"I14Y API error {status_code}: {detail}")
+
+
+@dataclass(frozen=True)
+class RecordRef:
+    """Minimal view of a published record: enough to tell records apart."""
+
+    id: str
+    identifiers: tuple[str, ...]
+    created_at: datetime | None = None
+
+    @classmethod
+    def from_api(cls, raw: dict) -> RecordRef:
+        identifiers = [str(i) for i in (raw.get("identifiers") or [])]
+        # Concepts still carry the deprecated single ``identifier``.
+        legacy = raw.get("identifier")
+        if legacy and str(legacy) not in identifiers:
+            identifiers.append(str(legacy))
+        created_at = None
+        created_raw = (raw.get("system") or {}).get("createdAt")
+        if created_raw:
+            try:
+                created_at = datetime.fromisoformat(created_raw)
+            except ValueError:
+                created_at = None
+        if created_at is not None and created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        return cls(id=str(raw["id"]), identifiers=tuple(identifiers), created_at=created_at)
 
 
 @dataclass
@@ -340,6 +368,51 @@ class _BaseResource(Generic[TInput, TOutput]):
         response = self._client._request("GET", self.path, params=params)
         wrapper = self._collection_wrapper.model_validate(response.json())
         return wrapper.data or []
+
+    def list_refs(
+        self,
+        *,
+        publisher_identifier: str | None = None,
+        page_size: int = 100,
+    ) -> list[RecordRef]:
+        """Id + identifiers of every record, read leniently from raw JSON.
+
+        Unlike ``list_all`` this does not validate against the generated
+        output models. Those forbid unknown fields and the live API
+        returns some the OpenAPI spec doesn't declare, so a full parse
+        fails. For inventory purposes the three fields here are enough.
+
+        Pages until an empty page comes back (rather than a short one) so
+        a server-side page-size cap cannot truncate the result, and stops
+        if a page brings nothing new so an ignored ``page`` parameter
+        cannot loop forever.
+        """
+        refs: dict[str, RecordRef] = {}
+        page = 1
+        while True:
+            params: dict = {"page": page, "pageSize": page_size}
+            if publisher_identifier:
+                params["publisherIdentifier"] = publisher_identifier
+            response = self._client._request("GET", self.path, params=params)
+            batch = response.json().get("data") or []
+            before = len(refs)
+            for raw in batch:
+                ref = RecordRef.from_api(raw)
+                refs[ref.id] = ref
+            if not batch or len(refs) == before:
+                break
+            page += 1
+        return list(refs.values())
+
+    def exists(self, id_: UUID | str) -> bool:
+        """Whether a record with this id is on I14Y (404 → ``False``)."""
+        try:
+            self._client._request("GET", f"{self.path}/{id_}")
+        except I14YError as exc:
+            if exc.status_code == 404:
+                return False
+            raise
+        return True
 
     def list_all(
         self,

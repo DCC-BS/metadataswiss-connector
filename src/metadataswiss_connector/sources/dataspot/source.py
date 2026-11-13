@@ -11,6 +11,7 @@ from metadataswiss_connector.sources.dataspot.auth import DataspotAuth
 from metadataswiss_connector.sources.dataspot.constants import (
     DATA_SERVICE_STEREOTYPES,
     DATASET_STEREOTYPES,
+    DATATYPE_KIND_ENUMERATION,
     PUBLIC_STATE,
     STEREOTYPE_ORGANIZATIONAL_UNIT,
 )
@@ -469,15 +470,24 @@ def dataspot_source(
                 continue
             # Some compositions point back at a Dataset rather than at a
             # real attribute (Dataspot GEO stereotype quirk). Those would
-            # produce nonsensical sh:property rows, so drop them.
-            if attribute.get("_type") not in {"UmlAttribute", "BusinessAttribute"}:
+            # produce nonsensical sh:property rows, so anything that is
+            # neither an attribute nor a code list is dropped below.
+            attribute_type = attribute.get("_type")
+            if attribute_type == DATATYPE_KIND_ENUMERATION:
+                # The composition links a code list directly, with no
+                # attribute in between. Treat it as a field typed by that
+                # code list: the enumeration is both the "attribute" and
+                # its datatype (see structure.is_direct_enumeration).
+                datatype = attribute
+            elif attribute_type in {"UmlAttribute", "BusinessAttribute"}:
+                dt_href = (
+                    attribute.get("_links", {}).get("hasRange", {}).get("href")
+                )
+                datatype = enrichment.fetch_datatype(dt_href) if dt_href else {}
+                if datatype and not _is_public(datatype):
+                    datatype = {}
+            else:
                 continue
-            dt_href = (
-                attribute.get("_links", {}).get("hasRange", {}).get("href")
-            )
-            datatype = enrichment.fetch_datatype(dt_href) if dt_href else {}
-            if datatype and not _is_public(datatype):
-                datatype = {}
             # Enumerations sit at /enumerations/{id} and have
             # _type=ReferenceObject; datatypes sit at /datatypes/{id} with
             # _type=DataDomain. We surface the kind so the SHACL builder

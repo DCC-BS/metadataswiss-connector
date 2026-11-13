@@ -18,10 +18,11 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -197,8 +198,40 @@ class SyncState:
             return
         entry["deleted_at"] = datetime.now(timezone.utc).isoformat()
 
+    def link(self, source_id: str, i14y_id: str) -> None:
+        """Point ``source_id`` at an I14Y record this state did not create.
+
+        Used by reconciliation to adopt a record found on I14Y. The
+        payload hash is left empty on purpose: we don't know what was
+        published there, so the next sync re-publishes the record and
+        brings the remote content in line with the current transform.
+        Revives a soft-deleted entry.
+        """
+        existing = self._data.get(source_id) or {}
+        now = datetime.now(timezone.utc).isoformat()
+        self._data[source_id] = {
+            "id": i14y_id,
+            "payload_hash": None,
+            "created_at": existing.get("created_at") or now,
+            "updated_at": now,
+        }
+
     def all_source_ids(self) -> set[str]:
         return {sid for sid, entry in self._data.items() if not entry.get("deleted_at")}
+
+    def known_source_ids(self) -> set[str]:
+        """Every source id ever recorded, including soft-deleted ones."""
+        return set(self._data)
+
+    def backup(self) -> Path | None:
+        """Copy the state file next to itself before a bulk rewrite."""
+        if not self.path.exists():
+            return None
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        target = self.path.with_name(f"{self.path.name}.bak-{stamp}")
+        shutil.copy2(self.path, target)
+        logger.info("Backed up state file to %s", target)
+        return target
 
 
 def active_id_map(state_path: Path) -> dict[str, str]:
@@ -553,6 +586,204 @@ def purge(
     """Delete every active record of the given resource ``kind`` from I14Y."""
     resource, _ = _resource_for(client, kind)
     return purge_records(resource, state_path=state_path, dry_run=dry_run)
+
+
+class ReconcilableResource(Protocol):
+    """Read + delete operations reconciliation needs from a resource client."""
+
+    def list_refs(self, *, publisher_identifier: str | None = None) -> list[Any]: ...
+    def exists(self, id_: UUID | str) -> bool: ...
+    def decommission_and_delete(self, id_: UUID | str) -> None: ...
+
+
+@dataclass
+class ReconcileResult:
+    """Outcome of comparing one state file with what is really on I14Y.
+
+    The source-id buckets are mutually exclusive:
+
+    - ``confirmed``: state and I14Y agree.
+    - ``adopted``: I14Y has the record, state had no active entry.
+    - ``relinked``: state pointed at another I14Y id than the one kept.
+    - ``missing_remote``: state had an active entry, I14Y has no such
+      record; the entry is soft-deleted so the next sync re-creates it.
+
+    ``duplicates`` maps a source id to the surplus I14Y ids published
+    under the same identifier (the kept one is not listed).
+    ``unmanaged`` holds I14Y ids of the publisher whose identifier this
+    connector does not know; they are never touched.
+    """
+
+    confirmed: list[str] = field(default_factory=list)
+    adopted: list[str] = field(default_factory=list)
+    relinked: list[str] = field(default_factory=list)
+    missing_remote: list[str] = field(default_factory=list)
+    duplicates: dict[str, list[str]] = field(default_factory=dict)
+    duplicates_deleted: list[str] = field(default_factory=list)
+    unmanaged: list[str] = field(default_factory=list)
+    failed: list[FailedRecord] = field(default_factory=list)
+
+    @property
+    def duplicate_count(self) -> int:
+        return sum(len(ids) for ids in self.duplicates.values())
+
+    @property
+    def state_changes(self) -> int:
+        return len(self.adopted) + len(self.relinked) + len(self.missing_remote)
+
+    def summary(self) -> str:
+        counts = {
+            "confirmed": len(self.confirmed),
+            "adopted": len(self.adopted),
+            "relinked": len(self.relinked),
+            "missing on I14Y": len(self.missing_remote),
+            "duplicates": self.duplicate_count,
+            "duplicates deleted": len(self.duplicates_deleted),
+            "unmanaged": len(self.unmanaged),
+            "failed": len(self.failed),
+        }
+        return ", ".join(f"{n} {label}" for label, n in counts.items() if n) or "nothing to reconcile"
+
+
+def _oldest_first(record: Any) -> tuple[datetime, str]:
+    """Sort key: registration time, then id for a stable tie-break."""
+    created = record.created_at or datetime.max.replace(tzinfo=timezone.utc)
+    return (created, str(record.id))
+
+
+def reconcile_records(
+    resource: ReconcilableResource,
+    *,
+    state_path: Path,
+    publisher_identifier: str,
+    source_ids: set[str],
+    dry_run: bool = True,
+    delete_duplicates: bool = False,
+) -> ReconcileResult:
+    """Rebuild a state file from what is actually published on I14Y.
+
+    Needed when the state file and I14Y have drifted apart — typically
+    because the same source was published from another machine with its
+    own state file. I14Y does not enforce unique identifiers, so a sync
+    with a stale state silently creates duplicates.
+
+    Every record of ``publisher_identifier`` is listed and matched by
+    identifier against the ids this connector owns: ``source_ids`` (the
+    currently transformed records) plus every id already in the state
+    file. Records of the publisher with any other identifier are reported
+    as ``unmanaged`` and left alone — adopting them would make the next
+    sync delete them as "gone at the source".
+
+    When several I14Y records share an identifier the *oldest* one is
+    kept. That rule does not depend on the local state, so every
+    deployment reconciling against the same I14Y environment converges on
+    the same record. The surplus ones are only reported unless
+    ``delete_duplicates`` is set.
+
+    An active state entry that is absent from the listing is checked with
+    a direct GET before it is declared missing, so an incomplete listing
+    can never trigger a wave of re-creations.
+
+    With ``dry_run`` nothing is written or deleted; the API is only read.
+    """
+    state = SyncState(state_path)
+    owned = set(source_ids) | state.known_source_ids()
+    result = ReconcileResult()
+
+    remote_by_source: dict[str, list[Any]] = {}
+    for record in resource.list_refs(publisher_identifier=publisher_identifier):
+        match = next((i for i in record.identifiers if i in owned), None)
+        if match is None:
+            result.unmanaged.append(str(record.id))
+        else:
+            remote_by_source.setdefault(match, []).append(record)
+
+    logger.info(
+        "Reconcile: %d owned source ids, %d of them found on I14Y, %d unmanaged records",
+        len(owned), len(remote_by_source), len(result.unmanaged),
+    )
+
+    for source_id in sorted(owned):
+        current = state.get_i14y_id(source_id)
+        candidates = sorted(remote_by_source.get(source_id, []), key=_oldest_first)
+        if candidates:
+            keep_id = str(candidates[0].id)
+            surplus = [str(r.id) for r in candidates[1:]]
+            if surplus:
+                result.duplicates[source_id] = surplus
+            if current == keep_id:
+                result.confirmed.append(source_id)
+                continue
+            logger.info("Linking %s: %s → %s", source_id, current or "none", keep_id)
+            (result.relinked if current else result.adopted).append(source_id)
+            state.link(source_id, keep_id)
+        elif current is not None:
+            try:
+                exists = resource.exists(current)
+            except Exception as exc:
+                logger.error("Could not verify %s (%s): %s", source_id, current, exc)
+                result.failed.append(FailedRecord(source_id, str(exc)))
+                continue
+            if exists:
+                # Reachable by id but not in the publisher listing (e.g. its
+                # identifier or publisher was changed on I14Y). The link is
+                # still valid, so leave it.
+                logger.warning(
+                    "%s (%s) exists on I14Y but was not in the listing for %s",
+                    source_id, current, publisher_identifier,
+                )
+                result.confirmed.append(source_id)
+            else:
+                logger.info("Missing on I14Y: %s (%s)", source_id, current)
+                result.missing_remote.append(source_id)
+                state.remove(source_id)
+
+    if dry_run:
+        return result
+
+    # Persist the corrected links before deleting anything, so an abort
+    # half-way through the deletions cannot leave the state pointing at a
+    # record that is already gone.
+    if result.state_changes:
+        state.backup()
+        state.save()
+
+    if delete_duplicates:
+        for source_id, surplus in sorted(result.duplicates.items()):
+            for i14y_id in surplus:
+                try:
+                    with log_context(source_id=source_id, i14y_id=i14y_id):
+                        resource.decommission_and_delete(i14y_id)
+                    logger.info("Deleted duplicate %s of %s", i14y_id, source_id)
+                    result.duplicates_deleted.append(i14y_id)
+                except Exception as exc:
+                    logger.error("Failed to delete duplicate %s: %s", i14y_id, exc)
+                    result.failed.append(FailedRecord(source_id, str(exc)))
+
+    return result
+
+
+def reconcile(
+    client: I14YClient,
+    source_records: list[dict],
+    *,
+    kind: str,
+    state_path: Path,
+    publisher_identifier: str,
+    dry_run: bool = True,
+    delete_duplicates: bool = False,
+) -> ReconcileResult:
+    """Reconcile the state file of the given resource ``kind`` with I14Y."""
+    resource, spec = _resource_for(client, kind)
+    source_ids = set(_build_source_index(source_records, spec.source_id_for))
+    return reconcile_records(
+        resource,
+        state_path=state_path,
+        publisher_identifier=publisher_identifier,
+        source_ids=source_ids,
+        dry_run=dry_run,
+        delete_duplicates=delete_duplicates,
+    )
 
 
 def _split_extras(record: dict) -> tuple[dict, dict | None]:

@@ -22,12 +22,15 @@ from metadataswiss_connector.dagster_defs.email_alerts import (
     email_on_run_failure,
 )
 from metadataswiss_connector.dagster_defs.purge_jobs import build_purge_job
+from metadataswiss_connector.dagster_defs.reconcile_jobs import build_reconcile_job
 from metadataswiss_connector.dagster_defs.schedules import full_sync_job, sync_schedule
 from metadataswiss_connector.sources import SOURCES
 
 defs = Definitions(
     assets=[asset for source in SOURCES for asset in build_source_assets(source)],
-    jobs=[build_purge_job(source) for source in SOURCES] + [full_sync_job],
+    jobs=[build_purge_job(source) for source in SOURCES]
+    + [build_reconcile_job(source) for source in SOURCES]
+    + [full_sync_job],
     schedules=[sync_schedule],
     resources={"dlt": DagsterDltResource()},
     sensors=[email_on_run_failure, email_on_invalid_records],

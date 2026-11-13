@@ -211,6 +211,28 @@ ops:
 
 Without `confirm: DELETE` when `dry_run: false`, the run fails intentionally. Results (`deleted`, `failed`, `per_resource`) appear as op metadata in the run log.
 
+### Reconcile state
+
+When the same source was published from somewhere else (another machine, another state file), the local state files no longer describe what is on I14Y. I14Y does not enforce unique identifiers, so a sync with a stale state creates duplicates. For each registered source there is a Dagster job `<source>_reconcile_state` (e.g. `dataspot_reconcile_state`) that rebuilds the state files from the I14Y API. Materialize the `*_transformed` assets first so the job knows which records the connector owns.
+
+The job lists all records of the publisher and matches them by identifier:
+
+- **adopted / relinked** — the record is on I14Y but the state had no entry or a different UUID; the state now points at it and the next sync re-publishes it.
+- **missing on I14Y** — the state had an entry but the record is gone; the entry is soft-deleted so the next sync re-creates it.
+- **duplicates** — several I14Y records share an identifier; the oldest is kept, the others are reported.
+- **unmanaged** — records of the publisher with identifiers the connector does not know; never touched.
+
+The default config is a dry run that only reads. To write the state files (a `.bak-<timestamp>` copy is kept) and optionally delete the duplicates on I14Y:
+
+```yaml
+ops:
+  dataspot_reconcile_state_op:
+    config:
+      dry_run: false
+      delete_duplicates: true   # optional; requires confirm
+      confirm: DELETE
+```
+
 ### Results
 
 The results reside in the local DuckDB warehouse (default `data/metadata.duckdb`, configurable via `DUCKDB_PATH`):

@@ -48,4 +48,5 @@ directory_type = "project"
 
 [tool.dg.project]
 root_module = "metadataswiss_connector"
+defs_module = "metadataswiss_connector.dagster_defs"
 code_location_target_module = "metadataswiss_connector.dagster_defs"
