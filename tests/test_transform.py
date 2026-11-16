@@ -45,10 +45,14 @@ class TestTransformToDataset:
         assert ds.version == "1.2.0"
         assert ds.version_notes.de == "Korrektur der Altersklassen"
 
-    def test_responsible_contacts_from_constants(self, load_fixture):
+    def test_responsible_contacts_from_profile(self, load_fixture):
         ds = self._build(load_fixture)
-        assert ds.responsible_person.email == constants.RESPONSIBLE_PERSON_EMAIL
-        assert ds.responsible_deputy.email == constants.RESPONSIBLE_DEPUTY_EMAIL
+        assert ds.responsible_person.email == "person@example.org"
+        assert ds.responsible_deputy.email == "deputy@example.org"
+
+    def test_language_from_profile(self, load_fixture):
+        ds = self._build(load_fixture)
+        assert [c.code for c in ds.languages] == ["de"]
 
     def test_keywords_and_themes(self, load_fixture):
         ds = self._build(load_fixture)
@@ -233,10 +237,10 @@ class TestTransformToDataservice:
         assert svc.identifiers == ["api-001"]
         assert svc.access_rights.code == "PUBLIC"
 
-    def test_responsible_contacts_from_constants(self, load_fixture):
+    def test_responsible_contacts_from_profile(self, load_fixture):
         svc = self._build(load_fixture)
-        assert svc.responsible_person.email == constants.RESPONSIBLE_PERSON_EMAIL
-        assert svc.responsible_deputy.email == constants.RESPONSIBLE_DEPUTY_EMAIL
+        assert svc.responsible_person.email == "person@example.org"
+        assert svc.responsible_deputy.email == "deputy@example.org"
 
     def test_endpoint_url_from_scalar(self, load_fixture):
         svc = self._build(load_fixture)
@@ -377,3 +381,81 @@ class TestDataserviceAccessRights:
 
     def test_missing_yields_empty_code(self):
         assert transform._dataservice_access_rights({}).code == ""
+
+
+class TestOtherInstanceProfile:
+    """The same records under a profile where every convention differs.
+
+    Guards against Basel-Stadt values creeping back into the transform:
+    language, responsible contacts, retention wording and vocabularies must
+    all follow the active instance profile.
+    """
+
+    def _dataset(self, load_fixture):
+        fx = load_fixture("dataset_full.json")
+        return transform.transform_to_dataset(
+            fx["record"], fx["children"], lookups=fx["lookups"], publisher=PUBLISHER
+        )
+
+    def test_dataset_text_uses_profile_language(self, load_fixture, other_profile):
+        ds = self._dataset(load_fixture)
+        assert ds.title.fr == "Wohnbevölkerung nach Alter"
+        assert ds.title.de is None
+        assert ds.description.fr == "Jährliche Wohnbevölkerung des Kantons."
+        assert ds.version_notes.fr == "Korrektur der Altersklassen"
+        assert [k.label.fr for k in ds.keywords] == ["bevölkerung", "demografie"]
+        assert all(k.label.de is None for k in ds.keywords)
+        assert [c.code for c in ds.languages] == ["fr"]
+
+    def test_dataset_nested_models_use_profile_language(
+        self, load_fixture, other_profile
+    ):
+        ds = self._dataset(load_fixture)
+        assert ds.contact_points[0].fn.fr == "Fachstelle Statistik"
+        assert ds.contact_points[0].fn.de is None
+        assert all(d.title.fr and d.title.de is None for d in ds.distributions)
+
+    def test_dataset_contacts_from_profile(self, load_fixture, other_profile):
+        ds = self._dataset(load_fixture)
+        assert ds.responsible_person.email == "responsable@example.org"
+        assert ds.responsible_deputy.email == "suppleant@example.org"
+
+    def test_dataset_retention_wording_from_profile(self, load_fixture, other_profile):
+        ds = self._dataset(load_fixture)
+        assert ds.retention_period_complement.fr == (
+            "Durée de conservation (années): 10\n"
+            "Justification: gesetzliche Aufbewahrung"
+        )
+        assert ds.retention_period_complement.de is None
+
+    def test_dataset_vocabularies_replaced_not_merged(
+        self, load_fixture, other_profile
+    ):
+        # The fixture carries the Basel codes (topic 001, geoCategory
+        # society, personal_data natural_person/none). The other profile
+        # replaces all three tables, so none of them maps any more.
+        ds = self._dataset(load_fixture)
+        assert ds.themes is None
+        assert ds.confidentiality_person is None
+
+    def test_dataservice_uses_profile(self, load_fixture, other_profile):
+        fx = load_fixture("dataservice_full.json")
+        svc = transform.transform_to_dataservice(
+            fx["record"], fx["children"], lookups=fx["lookups"], publisher=PUBLISHER
+        )
+        assert svc.title.fr == "Bevölkerungs-API"
+        assert svc.title.de is None
+        assert svc.responsible_person.email == "responsable@example.org"
+
+    def test_concept_and_entries_use_profile_language(
+        self, load_fixture, other_profile
+    ):
+        fx = load_fixture("concept_codelist.json")
+        model, extras = transform.transform_to_concept(
+            fx["record"], fx["children"], lookups=Lookups(), publisher=PUBLISHER
+        )
+        assert model.name.fr == "Geschlecht"
+        assert model.name.de is None
+        assert model.responsible_deputy.email == "suppleant@example.org"
+        entries = {e["code"]: e for e in extras["entries"]}
+        assert entries["1"]["name"] == {"fr": "männlich"}

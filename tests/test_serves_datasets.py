@@ -19,7 +19,7 @@ import json
 import pytest
 
 from metadataswiss_connector.dcat.lookups import Lookups
-from metadataswiss_connector.sources.dataspot import constants, transform
+from metadataswiss_connector.sources.dataspot import transform
 from metadataswiss_connector.sources.dataspot.enrichment import DataspotEnrichment
 
 PUBLISHER = "Basel-Stadt"
@@ -70,7 +70,7 @@ def _enrichment(payload=None, error=None) -> tuple[DataspotEnrichment, _FakeClie
 
 class TestFetchDerivedDatasetIds:
     def test_keeps_only_spez2_targets(self):
-        q = constants.DERIVATION_QUALIFIER_PRODUCES
+        q = "SPEZ2"
         payload = {
             "_embedded": {
                 "derivedFrom": [
@@ -87,6 +87,19 @@ class TestFetchDerivedDatasetIds:
         assert enrichment.fetch_derived_dataset_ids("api-1") == ["ds-a", "ds-c"]
         # The correct endpoint was requested.
         assert client.calls == ["/rest/db/datasets/api-1/derivedFrom"]
+
+    def test_qualifier_comes_from_profile(self, other_profile):
+        # Under another profile SPEZ2 is just one more unrelated qualifier.
+        payload = {
+            "_embedded": {
+                "derivedFrom": [
+                    {"derivedFrom": "ds-spez2", "qualifier": "SPEZ2"},
+                    {"derivedFrom": "ds-produit", "qualifier": "PRODUIT"},
+                ]
+            }
+        }
+        enrichment, _ = _enrichment(payload=payload)
+        assert enrichment.fetch_derived_dataset_ids("api-1") == ["ds-produit"]
 
     def test_no_derivations_returns_empty(self):
         enrichment, _ = _enrichment(payload={"_embedded": {}})
@@ -214,3 +227,78 @@ class TestTransformToDataserviceServesDatasets:
             record, {}, lookups=lookups, publisher=PUBLISHER
         )
         assert svc.serves_datasets is None
+
+
+# --- Data owner + ancestry follow the instance profile ------------------
+
+
+class _RoutingClient:
+    """RESTClient replacement returning a payload per requested path."""
+
+    def __init__(self, routes: dict):
+        self._routes = routes
+
+    def get(self, path):
+        return _FakeResponse(self._routes[path])
+
+
+def _routed_enrichment(routes: dict) -> DataspotEnrichment:
+    return DataspotEnrichment(
+        base_url="https://dataspot.example",
+        database_name="db",
+        auth=None,
+        client=_RoutingClient(routes),
+        staatskalender_client=_FakeClient(),
+    )
+
+
+class TestDataOwnerRoleFromProfile:
+    ROUTES = {
+        "/attr": {
+            "_embedded": {
+                "attributedTo": [
+                    {
+                        "attributedAs": "00000000-0000-0000-0000-0000000000d0",
+                        "attributedTo": "post-default",
+                    },
+                    {
+                        "attributedAs": "11111111-aaaa-bbbb-cccc-000000000001",
+                        "attributedTo": "post-other",
+                    },
+                ]
+            }
+        },
+        "/rest/db/posts/post-default/postAgents": {
+            "_embedded": {"postAgents": [{"label": "Default Owner"}]}
+        },
+        "/rest/db/posts/post-other/postAgents": {
+            "_embedded": {"postAgents": [{"label": "Other Owner"}]}
+        },
+    }
+
+    def test_default_role(self):
+        assert _routed_enrichment(self.ROUTES).fetch_data_owner_name("/attr") == (
+            "Default Owner"
+        )
+
+    def test_role_from_other_profile(self, other_profile):
+        assert _routed_enrichment(self.ROUTES).fetch_data_owner_name("/attr") == (
+            "Other Owner"
+        )
+
+
+class TestAncestryPublicStateFromProfile:
+    ROUTES = {
+        "/c1": {"id": "c1", "publicState": "PUBLISHED", "_links": {"inCollection": {"href": "/c2"}}},
+        "/c2": {"id": "c2", "publicState": "PUBLIC", "_links": {}},
+    }
+    ITEM = {"_links": {"inCollection": {"href": "/c1"}}}
+
+    def test_default_profile_stops_at_non_public_parent(self):
+        # c1 is "PUBLISHED", which is not the default public state.
+        assert list(_routed_enrichment(self.ROUTES).walk_ancestors(self.ITEM)) == []
+
+    def test_other_profile_uses_its_own_public_state(self, other_profile):
+        # Now "PUBLISHED" is public and "PUBLIC" is not: c1 yes, c2 no.
+        walked = list(_routed_enrichment(self.ROUTES).walk_ancestors(self.ITEM))
+        assert [parent["id"] for _href, parent in walked] == ["c1"]

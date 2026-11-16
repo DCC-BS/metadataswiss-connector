@@ -142,3 +142,82 @@ class TestNotGated:
         preds = _filter_predicates(_build_source(), "data_products_all")
         assert _is_public in preds
         assert _publish_on_i14y not in preds
+
+
+class TestGatingUnderOtherProfile:
+    """Opt-in property, stereotypes and public state come from the profile."""
+
+    def test_opt_in_property_and_value(self, other_profile):
+        assert _publish_on_i14y({"customProperties": {"i14y_publier": "oui"}}) is True
+        assert _publish_on_i14y({"customProperties": {"i14y_publier": " OUI "}}) is True
+        assert _publish_on_i14y({"customProperties": {"i14y_publier": "non"}}) is False
+        # The Basel-Stadt convention no longer opts a record in.
+        assert _publish_on_i14y(_item("yes")) is False
+
+    def test_public_state(self, other_profile):
+        assert _is_public({"publicState": "PUBLISHED"}) is True
+        assert _is_public({"publicState": "PUBLIC"}) is False
+
+    def test_stereotypes(self, other_profile):
+        yes = {"customProperties": {"i14y_publier": "oui"}}
+        items = [
+            {"id": "open", "stereotype": "OpenData", **yes},
+            {"id": "geo", "stereotype": "Geodonnees", **yes},
+            {"id": "iface", "stereotype": "Interface", **yes},
+            # Basel-Stadt stereotypes mean nothing under this profile.
+            {"id": "ogd", "stereotype": "OGD", **yes},
+            {"id": "api", "stereotype": "API", **yes},
+        ]
+        source = _build_source()
+        assert _transformer_output(source, "data_products", items) == ["open", "geo"]
+        assert _transformer_output(source, "data_services", items) == ["iface"]
+
+    def test_gates_keep_their_identity(self, other_profile):
+        # The gates are the same module-level functions under any profile.
+        preds = _filter_predicates(_build_source(), "code_lists")
+        assert _is_public in preds
+        assert _publish_on_i14y in preds
+
+
+class TestSchemePaths:
+    """The scheme names of the profile end up in the REST endpoint paths."""
+
+    @staticmethod
+    def _paths(monkeypatch) -> dict[str, str]:
+        from metadataswiss_connector.sources.dataspot import source as source_mod
+
+        captured: dict = {}
+        real = source_mod.rest_api_resources
+
+        def _spy(config):
+            captured.update(config)
+            return real(config)
+
+        monkeypatch.setattr(source_mod, "rest_api_resources", _spy)
+        _build_source()
+        return {r["name"]: r["endpoint"]["path"] for r in captured["resources"]}
+
+    def test_default_paths(self, monkeypatch):
+        paths = self._paths(monkeypatch)
+        assert paths["data_products_all"] == "schemes/Datenprodukte/datasets"
+        assert paths["code_lists"] == "schemes/Referenzdaten/enumerations"
+        assert paths["code_list_entries"] == (
+            "schemes/Referenzdaten/enumerations/{resources.code_lists.id}/literals"
+        )
+        # Not scheme-bound, so untouched by the profile.
+        assert paths["distributions"] == (
+            "datasets/{resources.data_products_all.id}/distributions"
+        )
+
+    def test_other_scheme_names_are_percent_encoded(self, monkeypatch, other_profile):
+        paths = self._paths(monkeypatch)
+        assert paths["data_products_all"] == (
+            "schemes/Produits%20de%20donn%C3%A9es/datasets"
+        )
+        assert paths["code_lists"] == (
+            "schemes/Donn%C3%A9es%20de%20r%C3%A9f%C3%A9rence/enumerations"
+        )
+        assert paths["code_list_entries"] == (
+            "schemes/Donn%C3%A9es%20de%20r%C3%A9f%C3%A9rence/enumerations"
+            "/{resources.code_lists.id}/literals"
+        )

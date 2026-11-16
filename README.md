@@ -39,7 +39,8 @@ src/metadataswiss_connector/
 │       ├── mappings.py            # Controlled vocabularies (themes, frequency, …)
 │       ├── enrichment.py          # Staatskalender lookup, data-owner resolver
 │       ├── structure.py           # Dataspot structure rows → StructureComponent adapter
-│       └── constants.py           # Constants + TRANSFORM_VERSION
+│       ├── profile.py             # Instance profile (per-deployment conventions)
+│       └── constants.py           # Constants that hold for every Dataspot instance
 ├── pipeline.py                   # Framework-free extract/transform/publish helpers
 ├── dagster_defs/                 # Dagster entrypoint (assets + jobs per source)
 │   ├── __init__.py               #   exports `defs: Definitions`
@@ -58,6 +59,10 @@ src/metadataswiss_connector/
     └── i14y_models.py             # Generated Pydantic models from the I14Y OpenAPI spec
 
 packages/i14y-client/              # Standalone Partner API client (separate package)
+profiles/                          # Instance profiles (basel-stadt.toml, example.toml)
+scripts/
+├── gen_mapping_docs.py            # Generates docs/mappings.md
+└── snapshot_hashes.py             # Payload-hash snapshot to check transform changes
 ```
 
 ### Connecting a new source
@@ -78,7 +83,7 @@ When the transform logic of an existing source changes, `transform_version` shou
 
 ## Supported sources
 
-- **Dataspot** — extraction of data products via REST API (e.g. [Datenkatalog Basel-Stadt](https://datenkatalog.bs.ch))
+- **Dataspot** — extraction of data products via REST API (e.g. [Datenkatalog Basel-Stadt](https://datenkatalog.bs.ch)). Other Dataspot instances are connected through an [instance profile](#instance-profile-connecting-another-dataspot-instance), without changing code.
 
 ## Requirements
 
@@ -138,6 +143,58 @@ HTTPS_ACCESS_KEY_STAATSKALENDER=
 RESPONSIBLE_PERSON_EMAIL=email@example.com
 RESPONSIBLE_DEPUTY_EMAIL=email@example.com
 ```
+
+`DATA_OWNER_ROLE_UUID` and the two `RESPONSIBLE_*_EMAIL` values can be set in
+the instance profile instead (see below); a value in the profile takes
+precedence over the environment variable.
+
+### Instance profile (connecting another Dataspot instance)
+
+Every organisation models its Dataspot catalog a little differently. The
+conventions the connector relies on are therefore not hard-coded but read from
+an **instance profile**, one TOML file per deployment:
+
+| Section | What it controls | Default (Basel-Stadt) |
+| --- | --- | --- |
+| `dataspot.language` | Language of the catalog content (`de`, `fr`, `it`, `en`, `rm`) | `de` |
+| `dataspot.public_state` | `publicState` value that marks an entity as public | `PUBLIC` |
+| `dataspot.schemes` | Scheme names for data products and code lists | `Datenprodukte`, `Referenzdaten` |
+| `dataspot.stereotypes` | Stereotypes published as Dataset / DataService; stereotype of organisational units | `OGD`, `GEO` / `API`; `organizationalUnit` |
+| `dataspot.opt_in` | Custom property and value that opt a record in to publication | `publish_on_i14y` = `yes` |
+| `dataspot.derivation` | Derivation qualifier meaning "this API produces that dataset" | `SPEZ2` |
+| `dataspot.data_owner` | Role UUID of the data-owner attribution | from `DATA_OWNER_ROLE_UUID` |
+| `dataspot.responsible` | Fixed responsible person / deputy | from `RESPONSIBLE_*_EMAIL` |
+| `dataspot.text` | Wording of the retention note | German labels |
+| `dataspot.vocab.*` | Replacement vocabulary tables (themes, geo categories, personal data, datatype labels) | built-in tables, see [mappings](docs/mappings.md) |
+
+The profile is **optional**: without one, the built-in defaults apply, which
+are the Basel-Stadt conventions. [`profiles/basel-stadt.toml`](profiles/basel-stadt.toml)
+spells those defaults out as a reference.
+
+To connect another Dataspot instance:
+
+1. Copy [`profiles/example.toml`](profiles/example.toml) and adjust it to how
+   the catalog is modelled. Leave out what matches the default.
+2. Point `CONNECTOR_PROFILE` at the file (local run), or `HOST_PROFILE` (Docker
+   Compose, which mounts it read-only into the container).
+3. Set the connection and I14Y credentials in `.env` as described above.
+
+The profile is validated on start-up. Unknown keys, wrong types, a missing
+file or a missing required value stop the code location from loading with a
+message naming the offending key — a typo cannot silently fall back to a
+default. Secrets do not belong in the profile.
+
+A vocabulary table given in the profile **replaces** the built-in table
+entirely; tables are not merged.
+
+> **Changing a profile re-publishes records.** Sync detects changes by hashing
+> each transformed payload. Changing e.g. `language` alters every payload, so
+> every record is updated on I14Y on the next run. Preview the effect first
+> with `scripts/snapshot_hashes.py` (see [Tests](#tests)).
+
+Not configurable through the profile yet: the names of the custom properties
+the transform reads (`personal_data`, `topics`, `i14y_*`, ...), the identity
+provider (Azure AD) and the contact directory (Staatskalender).
 
 ## Running the pipeline
 
@@ -273,6 +330,23 @@ uv run pytest
 ```
 
 The extraction layer (`source.py`/`auth.py`, dlt REST API against Dataspot) is deliberately not covered: mocking the entire API tests dlt more than our code and is more maintenance-intensive. New domain logic in the transformation should be accompanied by a fixture-based test case.
+
+The suite needs no `.env`: `tests/conftest.py` pins the deployment-specific values to fixed test values and runs every test against the built-in default profile. Tests that take the `other_profile` fixture run against `tests/fixtures/profile_other.toml`, in which every convention differs from the defaults — use it to prove that new code reads the instance profile instead of hard-coding a Basel-Stadt value.
+
+### Checking that a change does not re-publish records
+
+Sync re-publishes a record whenever the hash of its transformed payload changes, so a refactoring that is meant to be behaviour-neutral must leave every hash untouched. `scripts/snapshot_hashes.py` re-runs the local transform against the raw tables already in DuckDB (no extract, no publish) and records one hash per record:
+
+```bash
+# work on a copy so the real warehouse stays untouched
+cp .data/metadata.duckdb /tmp/snap.duckdb
+export DUCKDB_PATH=/tmp/snap.duckdb
+
+uv run python scripts/snapshot_hashes.py --transform -o before.json   # on the old code
+uv run python scripts/snapshot_hashes.py --transform --compare before.json   # on the new code
+```
+
+The second call exits with status 1 and lists the affected record ids if any payload differs.
 
 ## License
 

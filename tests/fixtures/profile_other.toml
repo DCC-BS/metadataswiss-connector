@@ -1,0 +1,54 @@
+# A deliberately un-Basel instance profile: every convention differs from
+# the built-in defaults. Tests use it to prove that no Basel-Stadt value is
+# still hard-coded in the source.
+profile_version = 1
+
+[dataspot]
+language = "fr"
+public_state = "PUBLISHED"
+
+[dataspot.schemes]
+# Spaces and accents on purpose: scheme names end up in URL paths.
+data_products = "Produits de données"
+code_lists = "Données de référence"
+
+[dataspot.stereotypes]
+dataset = ["OpenData", "Geodonnees"]
+data_service = ["Interface"]
+organizational_unit = "uniteOrganisationnelle"
+
+[dataspot.opt_in]
+property = "i14y_publier"
+value = "oui"
+
+[dataspot.derivation]
+produces_qualifier = "PRODUIT"
+
+[dataspot.data_owner]
+role_uuid = "11111111-aaaa-bbbb-cccc-000000000001"
+
+[dataspot.responsible]
+person_email = "responsable@example.org"
+deputy_email = "suppleant@example.org"
+
+[dataspot.text]
+retention_period_label = "Durée de conservation (années)"
+retention_justification_label = "Justification"
+
+[dataspot.vocab.topic_to_theme]
+"T-POP" = "117"
+"T-ENV" = "113"
+
+[dataspot.vocab.geo_category_to_theme]
+"societe" = "106"
+
+[[dataspot.vocab.personal_data]]
+value = "sensible"
+code = "protect_person"
+
+[[dataspot.vocab.personal_data]]
+value = "aucune"
+code = "no_person"
+
+[dataspot.vocab.datatype_label_to_xsd]
+"Nombre entier" = "xsd:integer"

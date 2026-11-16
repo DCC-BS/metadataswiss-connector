@@ -17,14 +17,15 @@ from dlt.sources.helpers.rest_client import RESTClient
 from requests import PreparedRequest
 from requests.auth import AuthBase, HTTPBasicAuth
 
+from metadataswiss_connector.config import staatskalender_base_url
 from metadataswiss_connector.sources.dataspot.constants import (
-    DATA_OWNER_ROLE_UUID,
-    DERIVATION_QUALIFIER_PRODUCES,
-    PUBLIC_STATE,
-    STAATSKALENDER_BASE_URL,
     STAATSKALENDER_DEFAULT_WAIT_SECONDS,
     STAATSKALENDER_MAX_RETRIES,
     STAATSKALENDER_MAX_WAIT_SECONDS,
+)
+from metadataswiss_connector.sources.dataspot.profile import (
+    DataspotProfile,
+    get_profile,
 )
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,9 @@ class DataspotEnrichment:
     All fetch methods are memoized for the lifetime of the instance.
     Pass an existing ``client`` (and optional ``staatskalender_client``)
     to inject test doubles; otherwise both are constructed from
-    ``base_url``/``database_name``/``auth``.
+    ``base_url``/``database_name``/``auth``. ``profile`` carries the
+    modelling conventions of the instance (public state, data-owner role,
+    derivation qualifier) and defaults to the process-wide profile.
     """
 
     def __init__(
@@ -66,21 +69,22 @@ class DataspotEnrichment:
         auth,
         client: RESTClient | None = None,
         staatskalender_client: RESTClient | None = None,
+        profile: DataspotProfile | None = None,
     ):
         self.database_name = database_name
+        self.profile = profile or get_profile()
         self.client = client or RESTClient(base_url=base_url, auth=auth)
         if staatskalender_client is not None:
             self.staatskalender_client = staatskalender_client
         else:
+            sk_base_url = staatskalender_base_url()
             key = os.environ.get("HTTPS_ACCESS_KEY_STAATSKALENDER")
             if key:
-                sk_auth = _StaatskalenderAuth(
-                    key, f"{STAATSKALENDER_BASE_URL}/authenticate"
-                )
+                sk_auth = _StaatskalenderAuth(key, f"{sk_base_url}/authenticate")
             else:
                 sk_auth = None
             self.staatskalender_client = RESTClient(
-                base_url=STAATSKALENDER_BASE_URL,
+                base_url=sk_base_url,
                 auth=sk_auth,
             )
         self._parent_cache: dict[str, dict] = {}
@@ -137,13 +141,16 @@ class DataspotEnrichment:
         return self._datatype_cache[href]
 
     def fetch_derived_dataset_ids(self, dataset_id: str) -> list[str]:
-        """Dataspot dataset IDs an API produces, per its SPEZ2 derivations.
+        """Dataspot dataset IDs an API produces, per its "produces" derivations.
 
         An API's ``datasets/{id}/derivedFrom`` link returns ``Derivation``
         objects in ``_embedded.derivedFrom``; each carries a ``derivedFrom``
-        target ID and a ``qualifier``. We keep only ``SPEZ2`` derivations
-        (the "produces" relation) and return their target dataset IDs.
+        target ID and a ``qualifier``. We keep only derivations whose
+        qualifier is ``derivation.produces_qualifier`` of the instance
+        profile (``SPEZ2`` by default) and return their target dataset IDs.
         """
+        produces_qualifier = self.profile.derivation.produces_qualifier
+
         def _load() -> list[str]:
             payload = self.client.get(
                 f"/rest/{self.database_name}/datasets/{dataset_id}/derivedFrom"
@@ -152,7 +159,7 @@ class DataspotEnrichment:
                 target
                 for derivation in payload.get("_embedded", {}).get("derivedFrom", [])
                 or []
-                if derivation.get("qualifier") == DERIVATION_QUALIFIER_PRODUCES
+                if derivation.get("qualifier") == produces_qualifier
                 and (target := derivation.get("derivedFrom"))
             ]
 
@@ -164,12 +171,14 @@ class DataspotEnrichment:
         )
 
     def fetch_post_agent_label(self, post_id: str) -> str | None:
+        public_state = self.profile.public_state
+
         def _load() -> str | None:
             payload = self.client.get(
                 f"/rest/{self.database_name}/posts/{post_id}/postAgents"
             ).json()
             for person in payload.get("_embedded", {}).get("postAgents", []) or []:
-                if person.get("publicState") and person["publicState"] != PUBLIC_STATE:
+                if person.get("publicState") and person["publicState"] != public_state:
                     continue
                 label = person.get("label")
                 if label:
@@ -181,10 +190,12 @@ class DataspotEnrichment:
         )
 
     def fetch_data_owner_name(self, href: str) -> str | None:
+        data_owner_role = self.profile.data_owner.role_uuid
+
         def _load() -> str | None:
             payload = self.client.get(href).json()
             for entry in payload.get("_embedded", {}).get("attributedTo", []) or []:
-                if entry.get("attributedAs") != DATA_OWNER_ROLE_UUID:
+                if entry.get("attributedAs") != data_owner_role:
                     continue
                 post_id = entry.get("attributedTo")
                 if not post_id:
@@ -256,7 +267,10 @@ class DataspotEnrichment:
         href = item.get("_links", {}).get("inCollection", {}).get("href")
         while href:
             parent = self.fetch_parent(href)
-            if parent.get("publicState") and parent["publicState"] != PUBLIC_STATE:
+            if (
+                parent.get("publicState")
+                and parent["publicState"] != self.profile.public_state
+            ):
                 return
             yield href, parent
             href = parent.get("_links", {}).get("inCollection", {}).get("href")

@@ -1,5 +1,5 @@
 import logging
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import dlt
 from dlt.sources.helpers.rest_client.exceptions import IgnoreResponseException
@@ -9,27 +9,32 @@ logger = logging.getLogger(__name__)
 
 from metadataswiss_connector.sources.dataspot.auth import DataspotAuth
 from metadataswiss_connector.sources.dataspot.constants import (
-    DATA_SERVICE_STEREOTYPES,
-    DATASET_STEREOTYPES,
     DATATYPE_KIND_ENUMERATION,
-    PUBLIC_STATE,
-    STEREOTYPE_ORGANIZATIONAL_UNIT,
 )
 from metadataswiss_connector.sources.dataspot.enrichment import DataspotEnrichment
+from metadataswiss_connector.sources.dataspot.profile import get_profile
+
+
+# ``_is_public`` and ``_publish_on_i14y`` stay plain module-level functions
+# that read the profile at call time (rather than closures built per
+# source): dlt keeps them as filter steps, and tests identify the gates by
+# function identity.
 
 
 def _is_public(item: dict) -> bool:
-    return item.get("publicState") == PUBLIC_STATE
+    return item.get("publicState") == get_profile().public_state
 
 
 def _publish_on_i14y(item: dict) -> bool:
     """Whether a record opts in to I14Y publication.
 
-    Gated by the ``publish_on_i14y`` custom property: only an explicit
-    ``"yes"`` (case-insensitive) opts in; a missing property or any other
-    value (``"no"`` included) keeps the record off I14Y. The flag surfaces
-    on the list item for data products *and* code lists (it is simply
-    absent until set on at least one record).
+    Gated by the opt-in custom property of the instance profile
+    (``opt_in.property`` / ``opt_in.value``; ``publish_on_i14y`` = ``yes``
+    by default): only that explicit value (case-insensitive) opts in; a
+    missing property or any other value (``"no"`` included) keeps the
+    record off I14Y. The flag surfaces on the list item for data products
+    *and* code lists (it is simply absent until set on at least one
+    record).
 
     Applied to ``data_products``, ``data_services`` and ``code_lists``.
     Their raw tables use ``write_disposition="replace"`` (not ``merge``)
@@ -38,8 +43,12 @@ def _publish_on_i14y(item: dict) -> bool:
     publishing it — and is then decommissioned on the next sync (``sync``
     deletes records absent from the source).
     """
-    value = item.get("customProperties", {}).get("publish_on_i14y")
-    return isinstance(value, str) and value.strip().lower() == "yes"
+    opt_in = get_profile().opt_in
+    value = item.get("customProperties", {}).get(opt_in.property)
+    return (
+        isinstance(value, str)
+        and value.strip().lower() == opt_in.value.strip().lower()
+    )
 
 
 # Skips recorded by ``_skip_responses`` during the current extract. Drained
@@ -191,7 +200,18 @@ def dataspot_source(
     the ``SOURCES__DATASPOT__*`` naming (loaded from ``.env``; see
     ``.env.example``). The explicit ``section`` pins that lookup path
     independently of this module's name.
+
+    The modelling conventions of the instance (scheme names, stereotypes,
+    opt-in property) come from the instance profile - see ``profile.py``.
     """
+    profile = get_profile()
+    # Scheme names are free text in Dataspot (spaces, umlauts), so they are
+    # percent-encoded before being used as a URL path segment.
+    products_scheme = quote(profile.schemes.data_products, safe="")
+    code_lists_scheme = quote(profile.schemes.code_lists, safe="")
+    dataset_stereotypes = frozenset(profile.stereotypes.dataset)
+    data_service_stereotypes = frozenset(profile.stereotypes.data_service)
+
     auth = DataspotAuth(
         access_token_url=f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
         client_id=client_id,
@@ -210,7 +230,7 @@ def dataspot_source(
     # owners get resolved for API records too.
     products_spec = _public_resource(
         "data_products_all",
-        "schemes/Datenprodukte/datasets",
+        f"schemes/{products_scheme}/datasets",
         "_embedded.datasets",
     )
     # Record id → label so skip entries (see _skip_responses) can carry a
@@ -226,7 +246,7 @@ def dataspot_source(
     # that won't be published.
     code_lists_spec = _public_resource(
         "code_lists",
-        "schemes/Referenzdaten/enumerations",
+        f"schemes/{code_lists_scheme}/enumerations",
         "_embedded.enumerations",
     )
     code_lists_spec["processing_steps"].append({"filter": _publish_on_i14y})
@@ -240,7 +260,8 @@ def dataspot_source(
             code_lists_spec,
             _public_resource(
                 "code_list_entries",
-                "schemes/Referenzdaten/enumerations/{resources.code_lists.id}/literals",
+                f"schemes/{code_lists_scheme}/enumerations"
+                "/{resources.code_lists.id}/literals",
                 "_embedded.literals",
                 parent=True,
                 ignore_statuses=(404,),
@@ -272,7 +293,7 @@ def dataspot_source(
     compositions = next(r for r in resources if r.name == "compositions")
 
     enrichment = DataspotEnrichment(
-        base_url=base_url, database_name=database_name, auth=auth
+        base_url=base_url, database_name=database_name, auth=auth, profile=profile
     )
 
     def _iter_ancestor_pairs(items):
@@ -293,10 +314,10 @@ def dataspot_source(
         write_disposition="replace",
     )
     def data_products(items):
-        """OGD/GEO data products opted in to I14Y (published as Datasets)."""
+        """Dataset-stereotype data products opted in to I14Y (OGD/GEO by default)."""
         for item in _as_list(items):
             if (
-                item.get("stereotype") in DATASET_STEREOTYPES
+                item.get("stereotype") in dataset_stereotypes
                 and _publish_on_i14y(item)
             ):
                 yield item
@@ -310,10 +331,10 @@ def dataspot_source(
         write_disposition="replace",
     )
     def data_services(items):
-        """API data products opted in to I14Y (published as DataServices)."""
+        """Data-service-stereotype products opted in to I14Y (API by default)."""
         for item in _as_list(items):
             if (
-                item.get("stereotype") in DATA_SERVICE_STEREOTYPES
+                item.get("stereotype") in data_service_stereotypes
                 and _publish_on_i14y(item)
             ):
                 yield item
@@ -328,11 +349,11 @@ def dataspot_source(
         """Per (API, produced-dataset) row for I14Y ``servesDatasets``.
 
         Only API records carry the ``derivedFrom`` link we care about; for
-        each we emit one row per SPEZ2-derived dataset. ``replace`` so a
+        each we emit one row per dataset it produces. ``replace`` so a
         derivation removed in Dataspot also drops out of the lookup.
         """
         for item in _as_list(items):
-            if item.get("stereotype") not in DATA_SERVICE_STEREOTYPES:
+            if item.get("stereotype") not in data_service_stereotypes:
                 continue
             for dataset_id in enrichment.fetch_derived_dataset_ids(item["id"]):
                 yield {"dataservice_id": item["id"], "dataset_id": dataset_id}
@@ -373,7 +394,7 @@ def dataspot_source(
     )
     def collection_agencies(collection_items):
         for collection in _as_list(collection_items):
-            if collection.get("stereotype") != STEREOTYPE_ORGANIZATIONAL_UNIT:
+            if collection.get("stereotype") != profile.stereotypes.organizational_unit:
                 continue
             state_calendar_id = collection.get("customProperties", {}).get(
                 "stateCalendarId"

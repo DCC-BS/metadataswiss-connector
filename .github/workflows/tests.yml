@@ -1,0 +1,25 @@
+name: tests
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --group dev
+      # No secrets needed: tests/conftest.py pins every deployment-specific
+      # value, and nothing in the suite talks to Dataspot or I14Y.
+      - name: Run tests
+        run: uv run pytest

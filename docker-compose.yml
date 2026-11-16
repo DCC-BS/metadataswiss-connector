@@ -56,7 +56,16 @@ services:
       # writes the SAME state files + DuckDB as a bare `dagster dev`.
       DUCKDB_PATH: /mnt/duckdb/${DUCKDB_FILENAME:-metadata.duckdb}
       CONNECTOR_DATA_DIR: /mnt/state
+      # Instance profile: the modelling conventions of the Dataspot instance
+      # (scheme names, stereotypes, opt-in property, language, ...).
+      CONNECTOR_PROFILE: /opt/connector/profile.toml
     volumes:
+      # Read-only mount of the instance profile. HOST_PROFILE (in .env) picks
+      # the file; the default is the Basel-Stadt reference profile, which
+      # equals the built-in defaults. The host file must exist: Docker would
+      # otherwise create a directory in its place and the code server would
+      # refuse to start with "Instance profile ... cannot be read".
+      - ${HOST_PROFILE:-./profiles/basel-stadt.toml}:/opt/connector/profile.toml:ro
       # Host paths are configurable via .env; .env.example points them at
       # ./.data, where a bare `dagster dev` keeps its files. The fallbacks
       # below (./data for the state files, repo root for the DuckDB) only

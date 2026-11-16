@@ -14,7 +14,7 @@ mapping per record type, then the controlled-vocabulary code tables. Run
 
 ## Field mappings
 
-How each I14Y model field is populated from a Dataspot source record. **I14Y field** is the model constructor keyword. **Dataspot source** lists the source fields read from the record; `(child)` marks a 1:n child table, `(param)` a pipeline parameter, and a quoted/bare value is a constant or computed expression. **Transform** lists the helper functions applied (the `dcat.` module prefix is dropped; `mappings.*` is kept as it points at the vocabulary tables below). A `-` in *Transform* with a `-` source means the field is computed by the listed helper - see that helper's docstring for specifics.
+How each I14Y model field is populated from a Dataspot source record. **I14Y field** is the model constructor keyword. **Dataspot source** lists the source fields read from the record; `(child)` marks a 1:n child table, `(param)` a pipeline parameter, `(profile)` a value from the instance profile of the deployment, and a quoted/bare value is a constant or computed expression. **Transform** lists the helper functions applied (the `dcat.` module prefix is dropped; `mappings.*` is kept as it points at the vocabulary tables below). A `-` in *Transform* with a `-` source means the field is computed by the listed helper - see that helper's docstring for specifics.
 
 ### Dataset - Dataspot data product to I14Y dataset
 
@@ -29,8 +29,8 @@ _Built by `transform_to_dataset()` -> `DcatDatasetInputModel`._
 | `description` | `description` | multi_language, html_to_plain_text |
 | `identifiers` | `id` | - |
 | `publisher` | `publisher` (param) | - |
-| `responsible_person` | `RESPONSIBLE_PERSON_EMAIL` | - |
-| `responsible_deputy` | `RESPONSIBLE_DEPUTY_EMAIL` | - |
+| `responsible_person` | `responsible.person_email` (profile) | - |
+| `responsible_deputy` | `responsible.deputy_email` (profile) | - |
 | `access_rights` | `"PUBLIC"` | - |
 | `confidentiality_person` | `custom_properties__personal_data` (child) | mappings.confidentiality_person |
 | `issued` | `custom_properties__publication_date` | epoch_ms_to_datetime |
@@ -41,7 +41,7 @@ _Built by `transform_to_dataset()` -> `DcatDatasetInputModel`._
 | `spatial` | `spatial` | - |
 | `temporal_coverage` | `temporal_start`, `temporal_end` | temporal_coverage |
 | `contact_points` | `id` | _organizational_unit_contact_points, _contact_points_from_kontaktstelle_override |
-| `languages` | `"de"` | - |
+| `languages` | `language` (profile) | - |
 | `retention_period_complement` | `custom_properties__retention_period`, `custom_properties__retention_justification` | mappings.retention_period_complement |
 | `landing_pages` | `custom_properties__i14y_dataset_landing_page` | landing_pages |
 | `version` | `custom_properties__i14y_dataset_version` | - |
@@ -62,8 +62,8 @@ _Built by `transform_to_dataservice()` -> `DataServiceInputModel`._
 | `description` | `description` | multi_language, html_to_plain_text |
 | `identifiers` | `id` | - |
 | `publisher` | `publisher` (param) | - |
-| `responsible_person` | `RESPONSIBLE_PERSON_EMAIL` | - |
-| `responsible_deputy` | `RESPONSIBLE_DEPUTY_EMAIL` | - |
+| `responsible_person` | `responsible.person_email` (profile) | - |
+| `responsible_deputy` | `responsible.deputy_email` (profile) | - |
 | `serves_datasets` | `id` | _resolve_serves_datasets |
 | `access_rights` | - | _dataservice_access_rights |
 | `issued` | `custom_properties__publication_date` | epoch_ms_to_datetime |
@@ -86,8 +86,8 @@ _Built by `transform_to_concept()` -> `CodeListConceptInput`._
 | `name` | `label` | multi_language |
 | `description` | `label`, `description` | multi_language, html_to_plain_text |
 | `publisher` | `publisher` (param) | - |
-| `responsible_person` | `RESPONSIBLE_PERSON_EMAIL` | - |
-| `responsible_deputy` | `RESPONSIBLE_DEPUTY_EMAIL` | - |
+| `responsible_person` | `responsible.person_email` (profile) | - |
+| `responsible_deputy` | `responsible.deputy_email` (profile) | - |
 | `valid_from` | `date_created`, `DATASPOT_VALID_FROM_SENTINEL` | epoch_ms_to_datetime |
 | `version` | `CONCEPT_VERSION` | - |
 | `code_list_entry_value_type` | `code_list_entries` (child) | _value_type_from_entries |
@@ -113,7 +113,7 @@ _Built by `_map_distribution()` -> `DcatDistributionInputModel`._
 
 ## Vocabulary mappings
 
-Controlled-vocabulary code tables applied by the transforms above. Labels are taken verbatim from the trailing comments in `mappings.py`.
+Controlled-vocabulary code tables applied by the transforms above. Labels are taken verbatim from the trailing comments in `mappings.py`. These are the built-in defaults; a deployment can replace a whole table via the `vocab` section of its instance profile.
 
 ### Dataspot topic (BFS) to I14Y dataset theme
 

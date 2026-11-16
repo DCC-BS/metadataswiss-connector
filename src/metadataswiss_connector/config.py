@@ -34,6 +34,48 @@ def duckdb_path() -> str:
     return os.environ.get("DUCKDB_PATH", ".data/metadata.duckdb")
 
 
+def profile_path() -> Path | None:
+    """Location of the instance profile, or ``None`` for built-in defaults.
+
+    Set ``CONNECTOR_PROFILE`` to a TOML file describing the modelling
+    conventions of the Dataspot instance (see
+    ``sources/dataspot/profile.py``).
+    """
+    value = os.environ.get("CONNECTOR_PROFILE")
+    return Path(value) if value else None
+
+
+def i14y_concept_iri_base() -> str:
+    """I14Y concept IRI base used for ``dcterms:conformsTo`` links.
+
+    The source's enumeration UUID is published in ``identifiers`` on the
+    corresponding I14Y concept, so ``<base>/<id>`` resolves to the concept
+    page. Required (``I14Y_IRI_BASE``) because acceptance and production
+    live on different hosts.
+    """
+    return os.environ["I14Y_IRI_BASE"].rstrip("/")
+
+
+def dataspot_base_url() -> str:
+    """Base URL of the Dataspot instance (``SOURCES__DATASPOT__BASE_URL``).
+
+    Besides being the API host, it anchors the IRIs minted for Dataspot
+    resources in the SHACL structure documents uploaded to I14Y. Those
+    IRIs don't need to resolve — SHACL only requires globally unique
+    IRIs — but anchoring them at the catalog domain gives provenance.
+    """
+    return os.environ["SOURCES__DATASPOT__BASE_URL"].rstrip("/")
+
+
+def staatskalender_base_url() -> str:
+    """Base URL of the Staatskalender API (``STAATSKALENDER_BASE_URL``).
+
+    Public directory used to enrich organisational units with contact
+    data. Required so each deployment points at its own directory.
+    """
+    return os.environ["STAATSKALENDER_BASE_URL"].rstrip("/")
+
+
 def dataspot_web_base() -> tuple[str, str] | None:
     """(base_url, database_name) of the dataspot UI, or ``None`` if unset.
 

@@ -18,16 +18,8 @@ escape string literals correctly.
 
 from __future__ import annotations
 
-import os
 from typing import TypedDict
 
-
-# I14Y concept IRI base used for ``dcterms:conformsTo`` on code-list-typed
-# attributes. The source's enumeration UUID is published in ``identifiers``
-# on the corresponding I14Y concept, so ``<base>/<id>`` resolves to the
-# concept page. Env-configurable because abnahme and prod live on
-# different hosts; default targets abnahme.
-I14Y_CONCEPT_IRI_BASE = os.environ["I14Y_IRI_BASE"].rstrip("/")
 
 class StructureComponent(TypedDict, total=False):
     """One ``sh:property`` block worth of fields.

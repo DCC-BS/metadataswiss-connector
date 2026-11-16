@@ -1,0 +1,57 @@
+# Instance profile of the Basel-Stadt data catalog (datenkatalog.bs.ch).
+#
+# These values are identical to the connector's built-in defaults, so
+# Basel-Stadt runs the same with or without this file. It exists as the
+# reference: every setting spelled out once. A test keeps it in sync with
+# the defaults (tests/test_profile.py).
+#
+# To use a profile, point CONNECTOR_PROFILE at it. For another Dataspot
+# instance, start from example.toml instead.
+profile_version = 1
+
+[dataspot]
+# Language the catalog content is written in: de, fr, it, en or rm.
+language = "de"
+# publicState value that marks an entity as visible to the public.
+public_state = "PUBLIC"
+
+[dataspot.schemes]
+# Scheme holding the data products (datasets and APIs).
+data_products = "Datenprodukte"
+# Scheme holding the enumerations published as I14Y code lists.
+code_lists = "Referenzdaten"
+
+[dataspot.stereotypes]
+# Data products published to I14Y as Datasets.
+dataset = ["OGD", "GEO"]
+# Data products published to I14Y as DataServices.
+data_service = ["API"]
+# Collections that represent an organisational unit (contact points).
+organizational_unit = "organizationalUnit"
+
+[dataspot.opt_in]
+# Only records whose custom property equals this value are published.
+property = "publish_on_i14y"
+value = "yes"
+
+[dataspot.derivation]
+# Derivation qualifier meaning "this API produces that dataset".
+produces_qualifier = "SPEZ2"
+
+[dataspot.text]
+retention_period_label = "Aufbewahrungsfrist (Jahre)"
+retention_justification_label = "Begründung"
+
+# The following values have no built-in default. Basel-Stadt supplies them
+# through the environment (.env), so they are not repeated here; a value
+# set in the profile would take precedence over the environment.
+#
+# [dataspot.data_owner]
+# role_uuid = "..."            # or DATA_OWNER_ROLE_UUID
+#
+# [dataspot.responsible]
+# person_email = "..."         # or RESPONSIBLE_PERSON_EMAIL
+# deputy_email = "..."         # or RESPONSIBLE_DEPUTY_EMAIL
+
+# Vocabulary tables ([dataspot.vocab.*]) are not overridden: Basel-Stadt
+# uses the built-in tables documented in docs/mappings.md.

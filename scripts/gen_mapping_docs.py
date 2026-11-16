@@ -78,6 +78,14 @@ _BUILTIN_NOISE = {
 _EXCLUDE_CALLS = _MODEL_NAMES | _BUILTIN_NOISE
 # Parameters that are plumbing, not a documentable data source.
 _STRUCTURAL_PARAMS = {"record", "children", "raw", "lookups"}
+# Local name the transforms bind the instance profile to
+# (``profile = get_profile()``). Attribute chains on it are documented as a
+# source of their own (``profile.language``) instead of being followed into
+# the ``get_profile()`` call.
+_PROFILE_NAME = "profile"
+# Thin per-instance wrappers in ``transform.py`` documented under the name
+# of the shared builder they delegate to.
+_TRANSFORM_ALIASES = {"_ml": "multi_language", "_keywords": "keywords"}
 
 
 @dataclass(frozen=True)
@@ -137,7 +145,8 @@ _FIELD_INTRO = (
     "How each I14Y model field is populated from a Dataspot source record. "
     "**I14Y field** is the model constructor keyword. **Dataspot source** "
     "lists the source fields read from the record; `(child)` marks a 1:n "
-    "child table, `(param)` a pipeline parameter, and a quoted/bare value is "
+    "child table, `(param)` a pipeline parameter, `(profile)` a value from "
+    "the instance profile of the deployment, and a quoted/bare value is "
     "a constant or computed expression. **Transform** lists the helper "
     "functions applied (the `dcat.` module prefix is dropped; `mappings.*` is "
     "kept as it points at the vocabulary tables below). A `-` in *Transform* "
@@ -170,7 +179,21 @@ def _subscript_key(node: ast.Subscript) -> str | None:
 
 
 def _norm_transform(name: str) -> str:
-    return name[len("dcat."):] if name.startswith("dcat.") else name
+    name = name[len("dcat."):] if name.startswith("dcat.") else name
+    return _TRANSFORM_ALIASES.get(name, name)
+
+
+def _profile_ref(node: ast.Attribute) -> str | None:
+    """Profile key of an attribute chain rooted at the profile local.
+
+    ``profile.responsible.person_email`` -> ``responsible.person_email``;
+    ``None`` for any other attribute access.
+    """
+    dotted = _dotted(node)
+    prefix = f"{_PROFILE_NAME}."
+    if dotted and dotted.startswith(prefix):
+        return dotted[len(prefix):]
+    return None
 
 
 def _short_unparse(node: ast.expr, limit: int = 80) -> str:
@@ -223,6 +246,10 @@ def _analyze_value(
     record_keys: list[str] = []
     child_keys: list[str] = []
     param_refs: list[str] = []
+    profile_refs: list[str] = []
+    # Inner links of an already recorded profile chain (``profile.a`` inside
+    # ``profile.a.b``); ``ast.walk`` yields the outer attribute first.
+    profile_inner: set[int] = set()
     const_refs: list[str] = []
     str_consts: list[str] = []
     transforms: list[str] = []
@@ -268,7 +295,16 @@ def _analyze_value(
                 if key is not None:
                     base = node.value.id
                     _add(child_keys if base == "children" else record_keys, key)
+            elif isinstance(node, ast.Attribute) and _profile_ref(node):
+                if id(node) not in profile_inner:
+                    _add(profile_refs, _profile_ref(node))
+                inner = node.value
+                while isinstance(inner, ast.Attribute):
+                    profile_inner.add(id(inner))
+                    inner = inner.value
             elif isinstance(node, ast.Name):
+                if node.id == _PROFILE_NAME:
+                    continue
                 if node.id in locals_map and node.id not in seen_locals:
                     seen_locals.add(node.id)
                     work.append(locals_map[node.id])
@@ -283,6 +319,7 @@ def _analyze_value(
     parts = [f"`{_esc(k)}`" for k in record_keys]
     parts += [f"`{_esc(k)}` (child)" for k in child_keys]
     parts += [f"`{p}` (param)" for p in param_refs]
+    parts += [f"`{p}` (profile)" for p in profile_refs]
     parts += [f"`{c}`" for c in const_refs]
     for text in str_consts:
         if text and text not in skip:
@@ -409,7 +446,9 @@ VOCAB_MAPPINGS: list[VocabMapping] = [
 
 _VOCAB_INTRO = (
     "Controlled-vocabulary code tables applied by the transforms above. "
-    "Labels are taken verbatim from the trailing comments in `mappings.py`."
+    "Labels are taken verbatim from the trailing comments in `mappings.py`. "
+    "These are the built-in defaults; a deployment can replace a whole table "
+    "via the `vocab` section of its instance profile."
 )
 
 

@@ -75,3 +75,39 @@ class TestRetentionPeriodComplement:
     def test_both_combined(self):
         result = mappings.retention_period_complement(5, "weil")
         assert result.de == "Aufbewahrungsfrist (Jahre): 5\nBegründung: weil"
+
+
+class TestVocabularyOverrides:
+    """``vocab.*`` in the instance profile replaces the built-in tables."""
+
+    def test_topic_table_replaced(self, other_profile):
+        assert [c.code for c in mappings.themes(["T-POP", "T-ENV"], None)] == [
+            "117",
+            "113",
+        ]
+        # Not merged: a built-in code is unknown under the override.
+        assert mappings.themes(["001"], None) is None
+
+    def test_geo_category_table_replaced(self, other_profile):
+        assert [c.code for c in mappings.themes(None, "societe")] == ["106"]
+        assert mappings.themes(None, "health") is None
+
+    def test_personal_data_priority_replaced(self, other_profile):
+        result = mappings.confidentiality_person(["aucune", "sensible"])
+        assert result.code == "protect_person"
+        assert mappings.confidentiality_person(["aucune"]).code == "no_person"
+        assert mappings.confidentiality_person(["natural_person"]) is None
+
+    def test_retention_wording_and_language(self, other_profile):
+        result = mappings.retention_period_complement(5, "parce que")
+        assert result.fr == "Durée de conservation (années): 5\nJustification: parce que"
+        assert result.de is None
+
+    def test_empty_override_maps_nothing(self, use_profile, tmp_path):
+        # An explicitly empty table is an override too, not "use built-in".
+        path = tmp_path / "profile.toml"
+        path.write_text("[dataspot.vocab.topic_to_theme]\n", encoding="utf-8")
+        use_profile(path)
+        assert mappings.themes(["001"], None) is None
+        # The other tables keep their built-in defaults.
+        assert [c.code for c in mappings.themes(None, "health")] == ["114"]

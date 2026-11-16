@@ -1,0 +1,100 @@
+# Instance profile template for a Dataspot instance other than Basel-Stadt.
+#
+# Copy this file, adjust it to how your catalog is modelled, and point the
+# CONNECTOR_PROFILE environment variable at your copy. Every setting is
+# optional: what you leave out keeps the built-in default shown here.
+#
+# Secrets do not belong in this file. Connection credentials stay in the
+# environment (SOURCES__DATASPOT__*, see .env.example).
+#
+# Unknown keys are rejected on start-up, so a typo cannot go unnoticed.
+profile_version = 1
+
+[dataspot]
+# Language the catalog content is written in: de, fr, it, en or rm.
+# It becomes the key of every multi-language field on I14Y and the
+# dataset's language code.
+language = "de"
+# publicState value that marks an entity as visible to the public.
+# Everything else is treated as internal and never synced.
+public_state = "PUBLIC"
+
+[dataspot.schemes]
+# Name of the scheme (model) holding your data products - datasets and APIs.
+data_products = "Datenprodukte"
+# Name of the scheme holding the enumerations to publish as I14Y code lists.
+code_lists = "Referenzdaten"
+
+[dataspot.stereotypes]
+# Stereotypes of data products published to I14Y as Datasets.
+dataset = ["OGD", "GEO"]
+# Stereotypes of data products published to I14Y as DataServices.
+# Must not overlap with `dataset`.
+data_service = ["API"]
+# Stereotype of collections that represent an organisational unit; the
+# contact point of a dataset is resolved from its nearest such ancestor.
+organizational_unit = "organizationalUnit"
+
+[dataspot.opt_in]
+# A record is published only if this custom property has this value
+# (compared case-insensitively). A missing property means "do not publish".
+property = "publish_on_i14y"
+value = "yes"
+
+[dataspot.derivation]
+# Qualifier on a Derivation that means "this API produces that dataset".
+# Becomes servesDatasets on the I14Y DataService.
+produces_qualifier = "SPEZ2"
+
+[dataspot.data_owner]
+# UUID of the role that marks the data owner in an attribution.
+# Required: set it here or in the DATA_OWNER_ROLE_UUID environment variable.
+# role_uuid = "00000000-0000-0000-0000-000000000000"
+
+[dataspot.responsible]
+# Fixed contacts published as responsiblePerson / responsibleDeputy on
+# every dataset, dataservice and code list.
+# Required: set them here or in RESPONSIBLE_PERSON_EMAIL /
+# RESPONSIBLE_DEPUTY_EMAIL.
+# person_email = "data-office@example.org"
+# deputy_email = "data-office-deputy@example.org"
+
+[dataspot.text]
+# Wording of the retention note written to retentionPeriodComplement.
+# Translate these if `language` is not "de".
+retention_period_label = "Aufbewahrungsfrist (Jahre)"
+retention_justification_label = "Begründung"
+
+# --- Vocabulary tables (optional) -------------------------------------------
+#
+# The built-in tables are documented in docs/mappings.md. The topic and
+# geoCategory tables follow Swiss-wide standards (BFS themes, eCH-166), so
+# most instances need no override.
+#
+# A table given here REPLACES the built-in table completely - tables are
+# not merged - so list every value you use.
+
+# Dataspot topic code -> I14Y dataset-theme code.
+# [dataspot.vocab.topic_to_theme]
+# "001" = "117"
+# "002" = "123"
+
+# Dataspot geoCategory -> I14Y dataset-theme code.
+# [dataspot.vocab.geo_category_to_theme]
+# "health" = "114"
+
+# personal_data value -> I14Y confidentialityPerson code. Order matters:
+# list the most protective value first; the first one present on a dataset
+# wins.
+# [[dataspot.vocab.personal_data]]
+# value = "particularly_protected"
+# code = "protect_person"
+#
+# [[dataspot.vocab.personal_data]]
+# value = "none"
+# code = "no_person"
+
+# Datatype label -> XSD datatype, for datatypes that carry no baseType.
+# Labels are matched case-insensitively.
+# [dataspot.vocab.datatype_label_to_xsd]
+# "ganzzahl" = "xsd:integer"

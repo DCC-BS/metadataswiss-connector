@@ -7,7 +7,6 @@ the extract then stores the enumeration as both attribute and datatype
 the I14Y concept.
 """
 
-from metadataswiss_connector.dcat.shacl import I14Y_CONCEPT_IRI_BASE
 from metadataswiss_connector.sources.dataspot.constants import (
     DATATYPE_KIND_DATATYPE,
     DATATYPE_KIND_ENUMERATION,
@@ -16,6 +15,11 @@ from metadataswiss_connector.sources.dataspot.structure import (
     build_dataset_shacl_turtle,
     is_direct_enumeration,
 )
+
+
+# Pinned by the autouse ``_test_environment`` fixture (see conftest.py).
+I14Y_CONCEPT_IRI_BASE = "https://iri.example.org/concept"
+DATASPOT_BASE_URL = "https://dataspot.example.org"
 
 
 def _direct_row(composition_id="comp-1", enumeration_id="enum-1", order=1):
@@ -77,3 +81,34 @@ def test_attribute_typed_field_keeps_its_attribute_path():
 
     assert "/attributes/attr-geschlecht>" in ttl
     assert f"dcterms:conformsTo <{I14Y_CONCEPT_IRI_BASE}/enum-9>" in ttl
+
+
+def test_iris_are_anchored_at_the_dataspot_base_url():
+    ttl = _build(_attribute_row())
+
+    assert f"<{DATASPOT_BASE_URL}/datasets/ds-1> a sh:NodeShape" in ttl
+    assert f"sh:path <{DATASPOT_BASE_URL}/attributes/attr-geschlecht>" in ttl
+
+
+def _labelled_row(label):
+    return {
+        "dataset_id": "ds-1",
+        "composition_id": "comp-5",
+        "composition_label": "Anzahl",
+        "order": 5,
+        "attribute_id": "attr-anzahl",
+        "datatype_id": "dt-1",
+        "datatype_kind": DATATYPE_KIND_DATATYPE,
+        "datatype_label": label,
+    }
+
+
+def test_datatype_label_resolved_by_built_in_table():
+    assert "sh:datatype xsd:integer" in _build(_labelled_row("Ganzzahl"))
+
+
+def test_datatype_label_table_replaced_by_profile(other_profile):
+    # The profile table is matched case-insensitively ...
+    assert "sh:datatype xsd:integer" in _build(_labelled_row("NOMBRE ENTIER"))
+    # ... and replaces the built-in one, so a Basel label falls back to string.
+    assert "sh:datatype xsd:string" in _build(_labelled_row("Ganzzahl"))

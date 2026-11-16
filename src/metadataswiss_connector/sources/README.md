@@ -93,6 +93,8 @@ sources/<name>/
     transform.py       # raw row → I14Y model mapping
     constants.py       # source-specific constants only — keep I14Y/DCAT
                        # constants in the dcat/ package
+    profile.py         # optional: per-deployment conventions of the source
+                       # system (see "Instance profiles" below)
     structure.py       # optional: adapter to dcat.shacl (if the source
                        # publishes dataset structures)
     mappings.py        # optional: code/category lookups specific to this source
@@ -102,3 +104,25 @@ sources/<name>/
 Anything that isn't source-specific should live under `dcat/` (rendering,
 generic models) or `registry.py` / `resources.py` (orchestration glue) —
 not inside the source folder.
+
+## Instance profiles
+
+A source system is often modelled differently by each organisation that
+runs it. Whatever differs per *deployment* rather than per *source* does
+not belong in `constants.py`: put it in an instance profile so a second
+organisation can use the source without forking it.
+
+`sources/dataspot/profile.py` is the worked example:
+
+- a frozen Pydantic model whose defaults are the conventions of the first
+  deployment, so that deployment keeps running without a profile file;
+- loaded from the TOML file named by `CONNECTOR_PROFILE`, validated on
+  load, unknown keys rejected;
+- read through a cached `get_profile()` **at call time**, never at import,
+  so the package stays importable without configuration and the
+  `TransformFn` signature stays unchanged.
+
+Rules of thumb: secrets stay in the environment; a constant that is true
+for every installation of the source system stays in `constants.py`; and
+any change to a default alters published payloads, so check it with
+`scripts/snapshot_hashes.py` before merging.

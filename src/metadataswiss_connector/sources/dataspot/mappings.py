@@ -3,12 +3,19 @@
 Kept separate from the generic I14Y builders so that vocabulary changes
 on the Dataspot side don't ripple into shared code, and other sources
 don't inherit Dataspot's input shapes.
+
+The tables below are the built-in defaults. The topic and geoCategory
+codes follow Swiss-wide standards (BFS themes, eCH-166), so most
+deployments can use them unchanged; a deployment that models these
+differently replaces a whole table via the ``vocab`` section of its
+instance profile (see ``profile.py``).
 """
 
 from metadataswiss_connector.dcat.i14y_models import (
     CodeInputModel,
     MultiLanguageModel,
 )
+from metadataswiss_connector.sources.dataspot.profile import get_profile
 
 
 # Dataspot topic code (BFS) → I14Y dataset-theme code.
@@ -74,15 +81,24 @@ def themes(
     Unknown values are dropped; duplicates are collapsed; insertion order
     is preserved. Returns ``None`` when nothing maps.
     """
+    vocab = get_profile().vocab
+    topic_to_theme = (
+        _TOPIC_TO_THEME if vocab.topic_to_theme is None else vocab.topic_to_theme
+    )
+    geo_category_to_theme = (
+        _GEOCATEGORY_TO_THEME
+        if vocab.geo_category_to_theme is None
+        else vocab.geo_category_to_theme
+    )
     codes: list[str] = []
     seen: set[str] = set()
     for topic in topics or []:
-        code = _TOPIC_TO_THEME.get(topic)
+        code = topic_to_theme.get(topic)
         if code and code not in seen:
             seen.add(code)
             codes.append(code)
     if geo_category:
-        code = _GEOCATEGORY_TO_THEME.get(geo_category)
+        code = geo_category_to_theme.get(geo_category)
         if code and code not in seen:
             seen.add(code)
             codes.append(code)
@@ -106,8 +122,14 @@ def confidentiality_person(values: list[str] | None) -> CodeInputModel | None:
     """Map Dataspot ``personal_data`` values to an I14Y confidentialityPerson code."""
     if not values:
         return None
+    rules = get_profile().vocab.personal_data
+    priority = (
+        _PERSONAL_DATA_PRIORITY
+        if rules is None
+        else [(rule.value, rule.code) for rule in rules]
+    )
     present = set(values)
-    for value, code in _PERSONAL_DATA_PRIORITY:
+    for value, code in priority:
         if value in present:
             return CodeInputModel(code=code)
     return None
@@ -116,18 +138,20 @@ def confidentiality_person(values: list[str] | None) -> CodeInputModel | None:
 def retention_period_complement(
     period_years: int | str | None,
     justification: str | None,
-    lang: str = "de",
 ) -> MultiLanguageModel | None:
     """Combine Dataspot's retention period + justification into a plain-text block.
 
     I14Y has no structured field for retention metadata, so the two
     Dataspot custom properties are concatenated into a single description.
+    The line labels and the language come from the instance profile
+    (``text.*`` / ``language``).
     """
+    profile = get_profile()
     parts = []
     if period_years not in (None, ""):
-        parts.append(f"Aufbewahrungsfrist (Jahre): {period_years}")
+        parts.append(f"{profile.text.retention_period_label}: {period_years}")
     if justification:
-        parts.append(f"Begründung: {justification}")
+        parts.append(f"{profile.text.retention_justification_label}: {justification}")
     if not parts:
         return None
-    return MultiLanguageModel(**{lang: "\n".join(parts)})
+    return MultiLanguageModel(**{profile.language: "\n".join(parts)})

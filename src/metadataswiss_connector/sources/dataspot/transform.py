@@ -3,12 +3,11 @@
 from metadataswiss_connector.dcat import builders as dcat
 from metadataswiss_connector.dcat.lookups import Lookups, published_ids_table
 from metadataswiss_connector.sources.dataspot import mappings
+from metadataswiss_connector.sources.dataspot.profile import get_profile
 from metadataswiss_connector.sources.dataspot.structure import (
     build_dataset_shacl_turtle,
 )
 from metadataswiss_connector.sources.dataspot.constants import (
-    RESPONSIBLE_DEPUTY_EMAIL,
-    RESPONSIBLE_PERSON_EMAIL,
     CONCEPT_VERSION,
     DATASPOT_VALID_FROM_SENTINEL,
     DATASPOT_VALID_TO_SENTINEL,
@@ -24,11 +23,23 @@ from metadataswiss_connector.dcat.i14y_models import (
     DcatDatasetInputModel,
     DcatDistributionInputModel,
     EmailInputModel,
+    KeywordModel,
+    MultiLanguageModel,
     IdentifierInputModel,
     IdModel,
     ResourceModel,
     VCardModel,
 )
+
+
+def _ml(value: str | None) -> MultiLanguageModel | None:
+    """``dcat.multi_language`` in the content language of the instance."""
+    return dcat.multi_language(value, lang=get_profile().language)
+
+
+def _keywords(tags: list[str] | None) -> list[KeywordModel]:
+    """``dcat.keywords`` in the content language of the instance."""
+    return dcat.keywords(tags, lang=get_profile().language)
 
 
 def transform_to_dataset(
@@ -50,6 +61,7 @@ def transform_to_dataset(
         publisher: I14Y publisher identifier (e.g. "Basel-Stadt").
                    Configured globally via I14Y_PUBLISHER_IDENTIFIER env var.
     """
+    profile = get_profile()
     tags = children.get("tags", [])
     # Sort by the stable distribution id: ``distributions`` is loaded from a
     # sibling table whose SELECT has no inherent order, so without this the
@@ -78,12 +90,12 @@ def transform_to_dataset(
     )
     model = DcatDatasetInputModel(
         data_owner=data_owner,
-        title=dcat.multi_language(record.get("label")),
-        description=dcat.multi_language(dcat.html_to_plain_text(record.get("description"))),
+        title=_ml(record.get("label")),
+        description=_ml(dcat.html_to_plain_text(record.get("description"))),
         identifiers=[record["id"]],
         publisher=IdentifierInputModel(identifier=publisher),
-        responsible_person=EmailInputModel(email=RESPONSIBLE_PERSON_EMAIL),
-        responsible_deputy=EmailInputModel(email=RESPONSIBLE_DEPUTY_EMAIL),
+        responsible_person=EmailInputModel(email=profile.responsible.person_email),
+        responsible_deputy=EmailInputModel(email=profile.responsible.deputy_email),
         access_rights=CodeInputModel(code="PUBLIC"),
         confidentiality_person=mappings.confidentiality_person(
             children.get("custom_properties__personal_data", [])
@@ -93,7 +105,7 @@ def transform_to_dataset(
         ),
         modified=dcat.epoch_ms_to_datetime(record.get("custom_properties__last_update")),
         frequency=dcat.frequency(record.get("accrual_periodicity")),
-        keywords=dcat.keywords(tags),
+        keywords=_keywords(tags),
         themes=mappings.themes(
             children.get("custom_properties__topics", []),
             record.get("custom_properties__geo_category"),
@@ -101,14 +113,14 @@ def transform_to_dataset(
         spatial=[record["spatial"]] if record.get("spatial") else None,
         temporal_coverage=dcat.temporal_coverage(record.get("temporal_start"), record.get("temporal_end")),
         contact_points=contact_points or None,
-        languages=[CodeInputModel(code="de")],
+        languages=[CodeInputModel(code=profile.language)],
         retention_period_complement=mappings.retention_period_complement(
             record.get("custom_properties__retention_period"),
             record.get("custom_properties__retention_justification"),
         ),
         landing_pages=dcat.landing_pages(record.get("custom_properties__i14y_dataset_landing_page")) or None,
         version=record.get("custom_properties__i14y_dataset_version"),
-        version_notes=dcat.multi_language(record.get("custom_properties__i14y_dataset_version_notes")),
+        version_notes=_ml(record.get("custom_properties__i14y_dataset_version_notes")),
         distributions=distributions or None,
     )
     if structure_ttl:
@@ -154,8 +166,8 @@ def _vcard_from_agency(agency: dict, *, fn: str | None) -> VCardModel:
     vs. the agency's own Staatskalender name).
     """
     return VCardModel(
-        fn=dcat.multi_language(fn),
-        has_address=dcat.multi_language(
+        fn=_ml(fn),
+        has_address=_ml(
             "\n".join(
                 line for line in (
                     agency.get("location_address"),
@@ -230,24 +242,25 @@ def transform_to_dataservice(
     SHACL structure). Endpoint metadata comes from dedicated
     ``i14y_api_*`` custom properties on the dataspot record.
     """
+    profile = get_profile()
     tags = children.get("tags", [])
     contact_points = _organizational_unit_contact_points(record["id"], lookups)
     return DataServiceInputModel(
-        title=dcat.multi_language(record.get("label")),
-        description=dcat.multi_language(
+        title=_ml(record.get("label")),
+        description=_ml(
             dcat.html_to_plain_text(record.get("description"))
         ),
         identifiers=[record["id"]],
         publisher=IdentifierInputModel(identifier=publisher),
-        responsible_person=EmailInputModel(email=RESPONSIBLE_PERSON_EMAIL),
-        responsible_deputy=EmailInputModel(email=RESPONSIBLE_DEPUTY_EMAIL),
+        responsible_person=EmailInputModel(email=profile.responsible.person_email),
+        responsible_deputy=EmailInputModel(email=profile.responsible.deputy_email),
         serves_datasets=_resolve_serves_datasets(record["id"], lookups) or None,
         access_rights=_dataservice_access_rights(record),
         issued=dcat.epoch_ms_to_datetime(
             record.get("custom_properties__publication_date")
         ),
         modified=dcat.epoch_ms_to_datetime(record.get("custom_properties__last_update")),
-        keywords=dcat.keywords(tags),
+        keywords=_keywords(tags),
         contact_points=contact_points or None,
         landing_pages=dcat.landing_pages(
             record.get("custom_properties__i14y_api_landing_page")
@@ -342,6 +355,7 @@ def transform_to_concept(
     # fixed open-lower-bound sentinel rather than ``datetime.now()``: a
     # wall-clock default would change the payload hash on every run and
     # trigger a spurious re-publish for any concept missing date_created.
+    profile = get_profile()
     valid_from = (
         dcat.epoch_ms_to_datetime(record.get("date_created"))
         or dcat.epoch_ms_to_datetime(DATASPOT_VALID_FROM_SENTINEL)
@@ -355,14 +369,14 @@ def transform_to_concept(
     )
     model = CodeListConceptInput(
         identifiers=[record["id"]],
-        name=dcat.multi_language(record.get("label")),
+        name=_ml(record.get("label")),
         description=(
-            dcat.multi_language(dcat.html_to_plain_text(record.get("description")))
-            or dcat.multi_language(record.get("label"))
+            _ml(dcat.html_to_plain_text(record.get("description")))
+            or _ml(record.get("label"))
         ),
         publisher=IdentifierInputModel(identifier=publisher),
-        responsible_person=EmailInputModel(email=RESPONSIBLE_PERSON_EMAIL),
-        responsible_deputy=EmailInputModel(email=RESPONSIBLE_DEPUTY_EMAIL),
+        responsible_person=EmailInputModel(email=profile.responsible.person_email),
+        responsible_deputy=EmailInputModel(email=profile.responsible.deputy_email),
         valid_from=valid_from,
         version=CONCEPT_VERSION,
         code_list_entry_value_type=_value_type_from_entries(raw_entries),
@@ -408,8 +422,8 @@ def _build_entries(raw_entries: list[dict]) -> list[dict]:
 
 
 def _multi_lang_dict(text: str) -> dict:
-    """Inline equivalent of dcat.multi_language for raw JSON dicts."""
-    return {"de": text}
+    """Inline equivalent of ``_ml`` for raw JSON dicts."""
+    return {get_profile().language: text}
 
 
 def _entry_validity(epoch_ms: int | float | None, sentinel: int) -> str | None:
@@ -452,8 +466,8 @@ def _map_distribution(raw: dict) -> DcatDistributionInputModel:
     """Map a Dataspot distribution row to a DcatDistributionInputModel."""
     label = raw.get("label")
     return DcatDistributionInputModel(
-        title=dcat.multi_language(label),
-        description=dcat.multi_language(dcat.html_to_plain_text(raw.get("description")) or label),
+        title=_ml(label),
+        description=_ml(dcat.html_to_plain_text(raw.get("description")) or label),
         access_url=ResourceModel(uri=raw.get("access_url") or ""),
         identifier=raw.get("id"),
         issued=dcat.epoch_ms_to_datetime(raw.get("date_created")),
