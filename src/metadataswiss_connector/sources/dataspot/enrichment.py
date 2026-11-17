@@ -74,10 +74,23 @@ class DataspotEnrichment:
         self.database_name = database_name
         self.profile = profile or get_profile()
         self.client = client or RESTClient(base_url=base_url, auth=auth)
+        # The Staatskalender is only contacted by the ``staatskalender``
+        # contact provider; other providers need neither the client nor
+        # the STAATSKALENDER_BASE_URL setting.
+        self.staatskalender_client: RESTClient | None = None
         if staatskalender_client is not None:
             self.staatskalender_client = staatskalender_client
-        else:
-            sk_base_url = staatskalender_base_url()
+        elif self.profile.contact.provider == "staatskalender":
+            try:
+                sk_base_url = staatskalender_base_url()
+            except KeyError:
+                # Raised here, when the source is built, rather than on the
+                # first lookup halfway through an extract.
+                raise RuntimeError(
+                    'The contact provider is "staatskalender" but '
+                    "STAATSKALENDER_BASE_URL is not set. Set it, or choose "
+                    "another contact.provider in the instance profile."
+                ) from None
             key = os.environ.get("HTTPS_ACCESS_KEY_STAATSKALENDER")
             if key:
                 sk_auth = _StaatskalenderAuth(key, f"{sk_base_url}/authenticate")

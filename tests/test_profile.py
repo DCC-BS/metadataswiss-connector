@@ -35,6 +35,19 @@ class TestDefaults:
         assert profile.opt_in.value == "yes"
         assert profile.derivation.produces_qualifier == "SPEZ2"
 
+    def test_no_file_yields_entra_and_staatskalender(self):
+        profile = load_profile(None)
+        assert profile.auth.token_url == (
+            "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+        )
+        assert profile.auth.scope == "api://{exposed_client_id}/.default"
+        assert profile.auth.access_key_header == "dataspot-access-key"
+        assert profile.contact.provider == "staatskalender"
+        assert profile.contact.staatskalender.id_property == "stateCalendarId"
+        assert profile.contact.staatskalender.override_property == (
+            "i14y_kontaktstelle_sk_id"
+        )
+
     def test_vocab_overrides_default_to_built_in_tables(self):
         vocab = load_profile(None).vocab
         assert vocab.topic_to_theme is None
@@ -84,6 +97,10 @@ class TestFile:
         assert other_profile.stereotypes.dataset == ("OpenData", "Geodonnees")
         assert other_profile.opt_in.property == "i14y_publier"
         assert other_profile.derivation.produces_qualifier == "PRODUIT"
+        assert other_profile.auth.token_url.startswith("https://idp.example.org/")
+        assert other_profile.auth.scope == ""
+        assert other_profile.contact.provider == "dataspot"
+        assert other_profile.contact.dataspot.email_property == "contactEmail"
         assert other_profile.data_owner.role_uuid.startswith("11111111")
         assert other_profile.vocab.topic_to_theme == {"T-POP": "117", "T-ENV": "113"}
         assert [(r.value, r.code) for r in other_profile.vocab.personal_data] == [
@@ -143,6 +160,11 @@ class TestErrors:
             '[dataspot.stereotypes]\ndataset = ["A", "B"]\ndata_service = ["B"]\n',
         )
         with pytest.raises(ProfileError, match="must not share a stereotype"):
+            load_profile(path)
+
+    def test_unknown_contact_provider(self, tmp_path):
+        path = _write(tmp_path, '[dataspot.contact]\nprovider = "ldap"\n')
+        with pytest.raises(ProfileError, match="dataspot.contact.provider"):
             load_profile(path)
 
     def test_unsupported_profile_version(self, tmp_path):

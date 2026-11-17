@@ -1,5 +1,7 @@
 """Dataspot-specific field mapping to I14Y DCAT format."""
 
+from dlt.common.normalizers.naming.snake_case import NamingConvention
+
 from metadataswiss_connector.dcat import builders as dcat
 from metadataswiss_connector.dcat.lookups import Lookups, published_ids_table
 from metadataswiss_connector.sources.dataspot import mappings
@@ -30,6 +32,21 @@ from metadataswiss_connector.dcat.i14y_models import (
     ResourceModel,
     VCardModel,
 )
+
+
+_naming = NamingConvention()
+
+
+def _custom_property_column(name: str) -> str:
+    """Raw-table column that holds the Dataspot custom property ``name``.
+
+    dlt flattens ``customProperties.<name>`` to
+    ``custom_properties__<name>`` and snake-cases the name on the way
+    (``stateCalendarId`` -> ``state_calendar_id``). Needed wherever a
+    property name comes from the instance profile instead of being
+    spelled out as a column in this module.
+    """
+    return f"custom_properties__{_naming.normalize_identifier(name)}"
 
 
 def _ml(value: str | None) -> MultiLanguageModel | None:
@@ -207,7 +224,11 @@ def _organizational_unit_contact_points(
 def _contact_points_from_kontaktstelle_override(
     record: dict, lookups: Lookups
 ) -> list[VCardModel] | None:
-    """Contact point from the ``i14y_kontaktstelle_sk_id`` override, if set.
+    """Contact point from the Staatskalender override property, if set.
+
+    The property is ``contact.staatskalender.override_property`` of the
+    instance profile (``i14y_kontaktstelle_sk_id`` by default) and only
+    applies to the ``staatskalender`` contact provider.
 
     Returns ``None`` when the dataset has no override (caller should fall
     back to ``_organizational_unit_contact_points``). When set, the
@@ -217,7 +238,12 @@ def _contact_points_from_kontaktstelle_override(
     collection label) or an empty list if the agency is unknown or has no
     email — the collection ancestry is never consulted as a fallback.
     """
-    sk_id = record.get("custom_properties__i14y_kontaktstelle_sk_id")
+    contact = get_profile().contact
+    if contact.provider != "staatskalender":
+        return None
+    sk_id = record.get(
+        _custom_property_column(contact.staatskalender.override_property)
+    )
     if sk_id is None:
         return None
     agencies = lookups.unique_by("kontaktstelle_agencies", "state_calendar_id")

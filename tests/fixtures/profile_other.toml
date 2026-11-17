@@ -24,6 +24,20 @@ value = "oui"
 [dataspot.derivation]
 produces_qualifier = "PRODUIT"
 
+[dataspot.auth]
+# An identity provider that needs neither tenant, scope nor access key.
+token_url = "https://idp.example.org/realms/canton/protocol/openid-connect/token"
+scope = ""
+access_key_header = ""
+
+[dataspot.contact]
+provider = "dataspot"
+
+[dataspot.contact.dataspot]
+email_property = "contactEmail"
+phone_property = "contactPhone"
+address_property = "contactAddress"
+
 [dataspot.data_owner]
 role_uuid = "11111111-aaaa-bbbb-cccc-000000000001"
 

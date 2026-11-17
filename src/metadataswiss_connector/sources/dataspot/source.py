@@ -1,13 +1,15 @@
 import logging
+from typing import Optional
 from urllib.parse import quote, urlparse
 
 import dlt
+from dlt.common.typing import TSecretStrValue
 from dlt.sources.helpers.rest_client.exceptions import IgnoreResponseException
 from dlt.sources.rest_api import rest_api_resources
 
 logger = logging.getLogger(__name__)
 
-from metadataswiss_connector.sources.dataspot.auth import DataspotAuth
+from metadataswiss_connector.sources.dataspot.auth import build_auth
 from metadataswiss_connector.sources.dataspot.constants import (
     DATATYPE_KIND_ENUMERATION,
 )
@@ -187,11 +189,11 @@ def _agency_lookup_row(state_calendar_id: int, agency: dict) -> dict:
 def dataspot_source(
     base_url: str = dlt.config.value,
     database_name: str = dlt.config.value,
-    exposed_client_id: str = dlt.config.value,
-    tenant_id: str = dlt.secrets.value,
+    exposed_client_id: Optional[str] = None,
+    tenant_id: Optional[TSecretStrValue] = None,
     client_id: str = dlt.secrets.value,
     client_secret: str = dlt.secrets.value,
-    dataspot_access_key: str = dlt.secrets.value,
+    dataspot_access_key: Optional[TSecretStrValue] = None,
 ):
     """dlt source for the Dataspot metadata catalog REST API.
 
@@ -201,8 +203,14 @@ def dataspot_source(
     ``.env.example``). The explicit ``section`` pins that lookup path
     independently of this module's name.
 
+    ``exposed_client_id``, ``tenant_id`` and ``dataspot_access_key`` are
+    optional as far as dlt is concerned: whether they are needed depends on
+    the ``auth`` section of the instance profile (the Entra ID defaults
+    need all three), and ``build_auth`` reports a missing one by name.
+
     The modelling conventions of the instance (scheme names, stereotypes,
-    opt-in property) come from the instance profile - see ``profile.py``.
+    opt-in property, identity provider, contact provider) come from the
+    instance profile - see ``profile.py``.
     """
     profile = get_profile()
     # Scheme names are free text in Dataspot (spaces, umlauts), so they are
@@ -212,11 +220,14 @@ def dataspot_source(
     dataset_stereotypes = frozenset(profile.stereotypes.dataset)
     data_service_stereotypes = frozenset(profile.stereotypes.data_service)
 
-    auth = DataspotAuth(
-        access_token_url=f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token",
+    contact = profile.contact
+
+    auth = build_auth(
+        profile.auth,
         client_id=client_id,
         client_secret=client_secret,
-        access_token_request_data={"scope": f"api://{exposed_client_id}/.default"},
+        tenant_id=tenant_id,
+        exposed_client_id=exposed_client_id,
         dataspot_access_key=dataspot_access_key,
     )
 
@@ -393,12 +404,36 @@ def dataspot_source(
         write_disposition="merge",
     )
     def collection_agencies(collection_items):
+        """Contact data per organisational-unit collection.
+
+        One row per collection with the ``organizational_unit`` stereotype
+        that the profile's contact provider can resolve. All providers
+        emit the same row shape (``collection_id`` plus ``email`` /
+        ``phone`` / ``location_address`` ...), so the transform does not
+        need to know where the contact data came from. The raw table is
+        merged, not replaced: after switching provider on an existing
+        deployment, start from a fresh warehouse.
+        """
         for collection in _as_list(collection_items):
+            if contact.provider == "none":
+                return
             if collection.get("stereotype") != profile.stereotypes.organizational_unit:
                 continue
-            state_calendar_id = collection.get("customProperties", {}).get(
-                "stateCalendarId"
-            )
+            properties = collection.get("customProperties", {})
+            if contact.provider == "dataspot":
+                email = properties.get(contact.dataspot.email_property)
+                if not email:
+                    continue
+                row = {"collection_id": collection.get("id"), "email": email}
+                if contact.dataspot.phone_property:
+                    row["phone"] = properties.get(contact.dataspot.phone_property)
+                if contact.dataspot.address_property:
+                    row["location_address"] = properties.get(
+                        contact.dataspot.address_property
+                    )
+                yield row
+                continue
+            state_calendar_id = properties.get(contact.staatskalender.id_property)
             if state_calendar_id is None:
                 continue
             agency = enrichment.fetch_agency(int(state_calendar_id))
@@ -416,9 +451,12 @@ def dataspot_source(
         write_disposition="merge",
     )
     def kontaktstelle_agencies(items):
-        """Staatskalender agencies referenced by ``i14y_kontaktstelle_sk_id``.
+        """Staatskalender agencies referenced by the override property.
 
-        One row per distinct Staatskalender ID that datasets override their
+        Only for the ``staatskalender`` contact provider; the property is
+        ``contact.staatskalender.override_property`` of the instance
+        profile (``i14y_kontaktstelle_sk_id`` by default). One row per
+        distinct Staatskalender ID that datasets override their
         Kontaktstelle with. ``fetch_agency`` memoizes per ID for the life
         of the extract, so a handful of IDs shared across many datasets
         cost one Staatskalender call each, no matter how many datasets
@@ -426,8 +464,10 @@ def dataspot_source(
         """
         seen: set[int] = set()
         for item in _as_list(items):
+            if contact.provider != "staatskalender":
+                return
             sk_id = item.get("customProperties", {}).get(
-                "i14y_kontaktstelle_sk_id"
+                contact.staatskalender.override_property
             )
             if sk_id is None:
                 continue

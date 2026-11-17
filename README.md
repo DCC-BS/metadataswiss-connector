@@ -33,7 +33,7 @@ src/metadataswiss_connector/
 │   ├── __init__.py                # SOURCES — list of all registered sources
 │   └── dataspot/
 │       ├── __init__.py            # dataspot_catalog_source (CatalogSource)
-│       ├── auth.py                # Azure AD OAuth2 + Dataspot access key
+│       ├── auth.py                # OAuth2 client credentials + Dataspot access key
 │       ├── source.py              # REST API source definition (dlt)
 │       ├── transform.py           # Field mapping Dataspot → DCAT / Concept
 │       ├── mappings.py            # Controlled vocabularies (themes, frequency, …)
@@ -162,6 +162,8 @@ an **instance profile**, one TOML file per deployment:
 | `dataspot.stereotypes` | Stereotypes published as Dataset / DataService; stereotype of organisational units | `OGD`, `GEO` / `API`; `organizationalUnit` |
 | `dataspot.opt_in` | Custom property and value that opt a record in to publication | `publish_on_i14y` = `yes` |
 | `dataspot.derivation` | Derivation qualifier meaning "this API produces that dataset" | `SPEZ2` |
+| `dataspot.auth` | Identity provider: token URL, scope, name of the access-key header | Microsoft Entra ID (Azure AD), `dataspot-access-key` |
+| `dataspot.contact` | Where contact points come from: `staatskalender`, `dataspot` or `none` | `staatskalender` |
 | `dataspot.data_owner` | Role UUID of the data-owner attribution | from `DATA_OWNER_ROLE_UUID` |
 | `dataspot.responsible` | Fixed responsible person / deputy | from `RESPONSIBLE_*_EMAIL` |
 | `dataspot.text` | Wording of the retention note | German labels |
@@ -192,9 +194,31 @@ entirely; tables are not merged.
 > every record is updated on I14Y on the next run. Preview the effect first
 > with `scripts/snapshot_hashes.py` (see [Tests](#tests)).
 
+**Authentication.** The connector always uses an OAuth2 *client credentials*
+flow; `dataspot.auth` selects the identity provider. `token_url` and `scope`
+are templates that may reference `{tenant_id}`, `{exposed_client_id}` and
+`{client_id}` from the `SOURCES__DATASPOT__*` settings. Only the settings a
+template references are required, so a provider without tenant or scope needs
+just `SOURCES__DATASPOT__CLIENT_ID` and `..._CLIENT_SECRET`. Set
+`access_key_header = ""` if the instance needs no Dataspot access key. Other
+grant types (e.g. password grant, static tokens) are not supported.
+
+**Contact points.** A dataset's contact point is that of its nearest ancestor
+collection with the `organizational_unit` stereotype. `dataspot.contact.provider`
+decides how that collection becomes contact data:
+
+| Provider | Source of the contact data | Needs |
+| --- | --- | --- |
+| `staatskalender` (default) | Agency looked up in a Staatskalender directory by the id in `contact.staatskalender.id_property`; a data product can override it via `override_property` | `STAATSKALENDER_BASE_URL` |
+| `dataspot` | Custom properties of the collection itself (`contact.dataspot.email_property`, `phone_property`, `address_property`); the name is the collection's label | — |
+| `none` | No contact points are published | — |
+
+The `collection_agencies` raw table is merged, not replaced. When switching the
+provider on an existing deployment, start from a fresh DuckDB so rows from the
+previous provider do not linger.
+
 Not configurable through the profile yet: the names of the custom properties
-the transform reads (`personal_data`, `topics`, `i14y_*`, ...), the identity
-provider (Azure AD) and the contact directory (Staatskalender).
+the transform reads (`personal_data`, `topics`, `i14y_*`, ...).
 
 ## Running the pipeline
 

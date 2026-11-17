@@ -22,6 +22,7 @@ at import) keeps the package importable without any configuration.
 from __future__ import annotations
 
 import os
+import string
 import tomllib
 from functools import lru_cache
 from pathlib import Path
@@ -129,6 +130,121 @@ class Responsible(_Section):
     deputy_email: str | None = None
 
 
+# Connection values (from the ``SOURCES__DATASPOT__*`` environment) that the
+# auth templates below may reference as ``{name}``.
+AUTH_PLACEHOLDERS = ("tenant_id", "exposed_client_id", "client_id")
+
+
+def template_fields(template: str) -> list[str]:
+    """Names of the ``{placeholders}`` used in a ``str.format`` template."""
+    return [name for _, name, _, _ in string.Formatter().parse(template) if name]
+
+
+class Auth(_Section):
+    """How the connector authenticates against the Dataspot REST API.
+
+    Always an OAuth2 *client credentials* flow; what differs between
+    deployments is the identity provider. ``token_url`` and ``scope`` are
+    templates that may reference ``{tenant_id}``, ``{exposed_client_id}``
+    and ``{client_id}`` from the ``SOURCES__DATASPOT__*`` connection
+    settings. The defaults are those of Microsoft Entra ID (Azure AD).
+
+    The client id and secret themselves are secrets and stay in the
+    environment.
+    """
+
+    # OAuth2 token endpoint of the identity provider.
+    token_url: str = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+    # Scope requested with the token. Empty string: request no scope
+    # (e.g. Keycloak, where the client's default scopes apply).
+    scope: str = "api://{exposed_client_id}/.default"
+    # Name of the extra header carrying the Dataspot access key
+    # (``SOURCES__DATASPOT__DATASPOT_ACCESS_KEY``). Empty string: the
+    # instance needs no access key and no header is sent.
+    access_key_header: str = "dataspot-access-key"
+
+    @field_validator("token_url")
+    @classmethod
+    def _is_url(cls, value: str) -> str:
+        if not value.startswith(("https://", "http://")):
+            raise ValueError("must be an http(s) URL")
+        return value
+
+    @field_validator("token_url", "scope")
+    @classmethod
+    def _known_placeholders(cls, value: str) -> str:
+        try:
+            unknown = sorted(set(template_fields(value)) - set(AUTH_PLACEHOLDERS))
+        except ValueError as exc:
+            raise ValueError(f"is not a valid template: {exc}") from None
+        if unknown:
+            raise ValueError(
+                "unknown placeholder(s) "
+                + ", ".join(f"{{{name}}}" for name in unknown)
+                + "; allowed: "
+                + ", ".join(f"{{{name}}}" for name in AUTH_PLACEHOLDERS)
+            )
+        return value
+
+
+class StaatskalenderContact(_Section):
+    """Settings of the ``staatskalender`` contact provider.
+
+    The Staatskalender is a public directory of agencies (OneGov Cloud
+    API). Its base URL comes from the ``STAATSKALENDER_BASE_URL``
+    environment variable.
+    """
+
+    # Custom property on an organisational-unit collection holding the
+    # directory id of the agency it represents.
+    id_property: str = "stateCalendarId"
+    # Custom property on a data product that overrides the contact point
+    # with a specific directory agency, bypassing the collection ancestry.
+    override_property: str = "i14y_kontaktstelle_sk_id"
+
+
+class DataspotContact(_Section):
+    """Settings of the ``dataspot`` contact provider.
+
+    Contact data is read straight from custom properties of the
+    organisational-unit collection — no external directory involved. The
+    contact name is always the collection's label.
+    """
+
+    # Custom property holding the e-mail address. Required for this
+    # provider: a collection without an e-mail yields no contact point.
+    email_property: str | None = None
+    phone_property: str | None = None
+    address_property: str | None = None
+
+
+class Contact(_Section):
+    """Where the contact point of a dataset comes from.
+
+    In every case the contact point is that of the nearest ancestor
+    collection with the ``organizational_unit`` stereotype; the provider
+    decides how that collection is turned into contact data:
+
+    - ``staatskalender``: look the collection up in the Staatskalender
+      directory by the id stored on it.
+    - ``dataspot``: read e-mail / phone / address from custom properties
+      of the collection itself.
+    - ``none``: publish no contact points.
+    """
+
+    provider: Literal["staatskalender", "dataspot", "none"] = "staatskalender"
+    staatskalender: StaatskalenderContact = StaatskalenderContact()
+    dataspot: DataspotContact = DataspotContact()
+
+    @model_validator(mode="after")
+    def _dataspot_needs_email(self) -> "Contact":
+        if self.provider == "dataspot" and not self.dataspot.email_property:
+            raise ValueError(
+                'provider "dataspot" requires contact.dataspot.email_property'
+            )
+        return self
+
+
 class Text(_Section):
     """Fixed wording the connector writes into published text fields."""
 
@@ -183,6 +299,8 @@ class DataspotProfile(_Section):
     stereotypes: Stereotypes = Stereotypes()
     opt_in: OptIn = OptIn()
     derivation: Derivation = Derivation()
+    auth: Auth = Auth()
+    contact: Contact = Contact()
     data_owner: DataOwner = DataOwner()
     responsible: Responsible = Responsible()
     text: Text = Text()

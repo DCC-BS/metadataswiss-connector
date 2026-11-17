@@ -38,6 +38,24 @@ value = "yes"
 # Derivation qualifier meaning "this API produces that dataset".
 produces_qualifier = "SPEZ2"
 
+[dataspot.auth]
+# OAuth2 client-credentials flow against Microsoft Entra ID (Azure AD).
+# {tenant_id} and {exposed_client_id} come from SOURCES__DATASPOT__*.
+token_url = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+scope = "api://{exposed_client_id}/.default"
+# Header carrying SOURCES__DATASPOT__DATASPOT_ACCESS_KEY.
+access_key_header = "dataspot-access-key"
+
+[dataspot.contact]
+# Contact points come from the Staatskalender (STAATSKALENDER_BASE_URL).
+provider = "staatskalender"
+
+[dataspot.contact.staatskalender]
+# Custom property on an organisational-unit collection: its directory id.
+id_property = "stateCalendarId"
+# Custom property on a data product: overrides the contact point.
+override_property = "i14y_kontaktstelle_sk_id"
+
 [dataspot.text]
 retention_period_label = "Aufbewahrungsfrist (Jahre)"
 retention_justification_label = "Begründung"

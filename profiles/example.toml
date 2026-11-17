@@ -46,6 +46,54 @@ value = "yes"
 # Becomes servesDatasets on the I14Y DataService.
 produces_qualifier = "SPEZ2"
 
+[dataspot.auth]
+# The connector authenticates with an OAuth2 client-credentials flow; the
+# client id and secret come from SOURCES__DATASPOT__CLIENT_ID / _SECRET.
+# What differs per deployment is the identity provider.
+#
+# token_url and scope are templates. They may reference {tenant_id},
+# {exposed_client_id} and {client_id}, filled from the SOURCES__DATASPOT__*
+# settings of the same name. A setting is only required if you reference it.
+#
+# Default: Microsoft Entra ID (Azure AD).
+token_url = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+scope = "api://{exposed_client_id}/.default"
+# Extra request header carrying SOURCES__DATASPOT__DATASPOT_ACCESS_KEY.
+# Set to "" if your instance needs no access key.
+access_key_header = "dataspot-access-key"
+#
+# Example for another provider (here: Keycloak, no scope, no access key):
+# token_url = "https://idp.example.org/realms/my-realm/protocol/openid-connect/token"
+# scope = ""
+# access_key_header = ""
+
+[dataspot.contact]
+# Where the contact point of a dataset comes from. It is always that of the
+# nearest ancestor collection with the organizational_unit stereotype; the
+# provider decides how that collection is turned into contact data:
+#
+#   "staatskalender"  look it up in a Staatskalender directory (OneGov Cloud
+#                     API, STAATSKALENDER_BASE_URL) by an id stored on it
+#   "dataspot"        read e-mail / phone / address from custom properties
+#                     of the collection itself
+#   "none"            publish no contact points
+provider = "staatskalender"
+
+[dataspot.contact.staatskalender]
+# Custom property on the collection holding its directory id.
+id_property = "stateCalendarId"
+# Custom property on a data product that overrides the contact point with
+# a specific directory agency.
+override_property = "i14y_kontaktstelle_sk_id"
+
+# [dataspot.contact.dataspot]
+# Custom properties on the organisational-unit collection. The contact name
+# is the collection's label. email_property is required for this provider;
+# a collection without an e-mail yields no contact point.
+# email_property = "contactEmail"
+# phone_property = "contactPhone"
+# address_property = "contactAddress"
+
 [dataspot.data_owner]
 # UUID of the role that marks the data owner in an attribution.
 # Required: set it here or in the DATA_OWNER_ROLE_UUID environment variable.
