@@ -25,6 +25,9 @@ and `dcat/` carry no Dagster dependency, so any orchestrator can drive the same
 
 ## Where to look
 
+- **[Operating the connector](operations.md)** — running the published Docker
+  image for your own Dataspot instance: what your catalog needs, the instance
+  profile, first start, upgrades.
 - **[Mappings](mappings.md)** — how each Dataspot source field maps to an I14Y
   model field, plus the controlled-vocabulary code tables. This page is
   generated from the source code; see below.

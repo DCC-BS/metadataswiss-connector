@@ -1,0 +1,111 @@
+# Deployment of the metadataswiss connector from the published image.
+#
+# For organisations that run the connector without building it themselves.
+# Put this file in an otherwise empty directory together with:
+#
+#   .env           copied from .env.example next to this file, filled in
+#   profile.toml   the instance profile of your Dataspot instance
+#                  (start from profiles/example.toml in the repository)
+#
+# then run `docker compose up -d`. See docs/operations.md for the full guide.
+#
+# Four services:
+#   postgres        Dagster run/event/schedule storage
+#   connector_code  gRPC code server; ALL runs execute here, which is why the
+#                   DuckDB warehouse and the I14Y state files are mounted here
+#   webserver       Dagster UI
+#   daemon          schedules, run queue and sensors
+
+x-image: &image ghcr.io/dcc-bs/metadataswiss-connector:${CONNECTOR_VERSION:?Set CONNECTOR_VERSION in .env (e.g. 0.2.0)}
+
+x-pg-env: &pg-env
+  DAGSTER_PG_USERNAME: ${DAGSTER_PG_USERNAME:-dagster}
+  DAGSTER_PG_PASSWORD: ${DAGSTER_PG_PASSWORD:?Set DAGSTER_PG_PASSWORD in .env}
+  DAGSTER_PG_HOST: postgres
+  DAGSTER_PG_DB: ${DAGSTER_PG_DB:-dagster}
+  DAGSTER_HOME: /opt/dagster/dagster_home
+
+# Keep in-cluster gRPC/HTTP traffic away from a corporate proxy. gRPC reads
+# `no_grpc_proxy`, not the standard no_proxy.
+x-no-proxy: &no-proxy
+  no_grpc_proxy: localhost,127.0.0.1,postgres,connector_code,webserver,daemon
+  NO_PROXY: localhost,127.0.0.1,postgres,connector_code,webserver,daemon
+  no_proxy: localhost,127.0.0.1,postgres,connector_code,webserver,daemon
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ${DAGSTER_PG_USERNAME:-dagster}
+      POSTGRES_PASSWORD: ${DAGSTER_PG_PASSWORD:?Set DAGSTER_PG_PASSWORD in .env}
+      POSTGRES_DB: ${DAGSTER_PG_DB:-dagster}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DAGSTER_PG_USERNAME:-dagster}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  connector_code:
+    image: *image
+    env_file: .env
+    environment:
+      <<: [*pg-env, *no-proxy]
+      DUCKDB_PATH: /mnt/duckdb/metadata.duckdb
+      CONNECTOR_DATA_DIR: /mnt/state
+      CONNECTOR_PROFILE: /opt/connector/profile.toml
+    volumes:
+      # The state files map your source ids to I14Y record ids. Losing them
+      # makes the next sync create every record a second time: back this
+      # directory up, and never share it between I14Y environments.
+      - ./state:/mnt/state
+      - ./duckdb:/mnt/duckdb
+      # Must be an existing file. If it is missing, Docker creates a
+      # directory in its place and the code server refuses to start with
+      # "Instance profile ... cannot be read".
+      - ./profile.toml:/opt/connector/profile.toml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "dagster", "api", "grpc-health-check", "-p", "4000"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  webserver:
+    image: *image
+    command:
+      ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000",
+       "-w", "/opt/dagster/workspace.yaml"]
+    environment:
+      <<: [*pg-env, *no-proxy]
+    ports:
+      # The Dagster UI has no login. It is bound to the host's loopback
+      # interface on purpose; put an authenticating reverse proxy in front
+      # before exposing it any further.
+      - "127.0.0.1:${DAGSTER_UI_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      connector_code:
+        condition: service_healthy
+    restart: unless-stopped
+
+  daemon:
+    image: *image
+    command: ["dagster-daemon", "run", "-w", "/opt/dagster/workspace.yaml"]
+    environment:
+      <<: [*pg-env, *no-proxy]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      connector_code:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_data:

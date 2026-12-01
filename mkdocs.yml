@@ -28,6 +28,7 @@ theme:
 
 nav:
   - Home: index.md
+  - Operating the connector: operations.md
   - Mappings: mappings.md
   - API reference:
       - Core: reference/index.md

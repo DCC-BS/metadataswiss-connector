@@ -235,6 +235,12 @@ The `metadataswiss_connector.dagster_defs` module is loaded automatically via `[
 
 ## Deployment (Docker Compose)
 
+> **Running the connector for another Dataspot instance?** Use the published
+> image (`ghcr.io/dcc-bs/metadataswiss-connector`) and the compose template in
+> [`deploy/operator/`](deploy/operator/); no fork or build needed. The guide is
+> [docs/operations.md](docs/operations.md). The setup below builds the image
+> from this repository.
+
 For production operation a Compose setup with four services is included: `postgres` (Dagster storage), `connector_code` (gRPC code server — **all runs execute here**, which is why the persistent data volume is attached to this container), `webserver` (UI on port 3000) and `daemon` (schedules, run queue, sensors).
 
 ```bash
@@ -344,6 +350,27 @@ uv run datamodel-codegen \
 ```
 
 The file is generated — do not edit it by hand. Contract violations in `builders.py` or `transform_to_dataset` are reported after regeneration by the type checker or at runtime by Pydantic.
+
+## Releasing the Docker image
+
+Other organisations run the image published at
+`ghcr.io/dcc-bs/metadataswiss-connector` (see [docs/operations.md](docs/operations.md)).
+The `image` workflow (`.github/workflows/image.yml`) builds it on every pull
+request and publishes it when a version tag is pushed:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+This publishes the tags `0.2.0`, `0.2` and `latest`. A manual run of the
+workflow publishes `sha-<commit>` instead, for testing a branch. After the very
+first publish, make the package public once in the organisation's package
+settings; it is created private.
+
+Write release notes for every tag. Operators pin an exact version and rely on
+them to know whether an upgrade re-publishes their records, so say explicitly
+when a release changes how records are mapped.
 
 ## Tests
 

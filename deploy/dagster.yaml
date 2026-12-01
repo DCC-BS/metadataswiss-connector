@@ -16,6 +16,9 @@ storage:
       db_name:
         env: DAGSTER_PG_DB
       port: 5432
+      # Pin the driver. SQLAlchemy >= 2.1 maps a bare `postgresql://` URL to
+      # psycopg 3, but dagster-postgres installs psycopg2-binary only.
+      scheme: postgresql+psycopg2
 
 # Queue runs through the daemon so global/pool concurrency limits apply
 # across containers.

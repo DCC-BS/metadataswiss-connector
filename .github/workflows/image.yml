@@ -1,0 +1,67 @@
+name: image
+
+# Builds the connector's Docker image and publishes it to the GitHub
+# Container Registry (ghcr.io/<owner>/metadataswiss-connector), so that other
+# organisations can run the connector without cloning and building it.
+#
+# - Pull requests: build only (checks that the Dockerfile still builds).
+# - Tag vX.Y.Z:    build and push as X.Y.Z, X.Y and latest.
+# - Manual run:    build and push as sha-<commit>, e.g. to test a branch.
+#
+# One-time setup after the first push: the package is created private.
+# Make it public under the organisation's Packages -> metadataswiss-connector
+# -> Package settings -> Change visibility, so operators can pull without
+# logging in.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        # The Dockerfile uses BuildKit cache mounts.
+        uses: docker/setup-buildx-action@v3
+
+      - name: Image name and tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          # Registry paths must be lowercase; the owner (DCC-BS) is not.
+          images: ghcr.io/${{ github.repository_owner }}/metadataswiss-connector
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,enable=${{ github.event_name == 'workflow_dispatch' }}
+          # `latest` only for release tags, never for a manual or PR build.
+          flavor: |
+            latest=${{ startsWith(github.ref, 'refs/tags/v') }}
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and push unless pull request)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
