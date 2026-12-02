@@ -73,3 +73,7 @@ retention_justification_label = "Begründung"
 
 # Vocabulary tables ([dataspot.vocab.*]) are not overridden: Basel-Stadt
 # uses the built-in tables documented in docs/mappings.md.
+
+# Custom-property sources ([dataspot.fields.*]) are not overridden either:
+# the built-in sources are the Basel-Stadt property names, listed under
+# "Configurable sources" in docs/mappings.md.

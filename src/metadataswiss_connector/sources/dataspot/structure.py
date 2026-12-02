@@ -17,6 +17,7 @@ from metadataswiss_connector.sources.dataspot.constants import (
     DATASPOT_DATATYPE_LABEL_TO_XSD,
     DATATYPE_KIND_ENUMERATION,
 )
+from metadataswiss_connector.sources.dataspot import fields
 from metadataswiss_connector.sources.dataspot.profile import get_profile
 
 
@@ -99,11 +100,7 @@ def _to_structure_component(
     if isinstance(order, int):
         component["order"] = order
 
-    # Required: attribute is authoritative per dataspot model; the
-    # composition may carry a customProperties.required override but we
-    # treat it as a fallback only.
-    required = row.get("attribute_required") or row.get("composition_required")
-    component["min_count"] = 1 if (required or "").upper() == "MANDATORY" else 0
+    component["min_count"] = 1 if _is_mandatory(row) else 0
 
     if (row.get("attribute_cardinality") or "").upper() == "ONE":
         component["max_count"] = 1
@@ -114,6 +111,23 @@ def _to_structure_component(
         component["max_inclusive"] = row["attribute_max_inclusive"]
 
     return component
+
+
+def _is_mandatory(row: dict) -> bool:
+    """Whether a structure component is mandatory.
+
+    The attribute's own ``required`` (Dataspot's ``MANDATORY`` /
+    ``OPTIONAL``) is authoritative. Only when it is unset does the
+    composition's custom property decide, read with the format of
+    ``fields.structure.required`` in the instance profile (or its fixed
+    value).
+    """
+    attribute_required = row.get("attribute_required")
+    if attribute_required:
+        return attribute_required.upper() == "MANDATORY"
+    return fields.resolve(
+        "structure", "required", [row.get("composition_required")]
+    ) is True
 
 
 def _xsd_datatype(row: dict) -> str:

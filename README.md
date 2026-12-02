@@ -168,6 +168,7 @@ an **instance profile**, one TOML file per deployment:
 | `dataspot.responsible` | Fixed responsible person / deputy | from `RESPONSIBLE_*_EMAIL` |
 | `dataspot.text` | Wording of the retention note | German labels |
 | `dataspot.vocab.*` | Replacement vocabulary tables (themes, geo categories, personal data, datatype labels) | built-in tables, see [mappings](docs/mappings.md) |
+| `dataspot.fields.*` | Which custom property feeds which I14Y field (dates, access rights, themes, landing pages, endpoints, ...), in which format, or a fixed value | Basel-Stadt property names, see [mappings](docs/mappings.md#configurable-sources) |
 
 The profile is **optional**: without one, the built-in defaults apply, which
 are the Basel-Stadt conventions. [`profiles/basel-stadt.toml`](profiles/basel-stadt.toml)
@@ -217,8 +218,23 @@ The `collection_agencies` raw table is merged, not replaced. When switching the
 provider on an existing deployment, start from a fresh DuckDB so rows from the
 previous provider do not linger.
 
-Not configurable through the profile yet: the names of the custom properties
-the transform reads (`personal_data`, `topics`, `i14y_*`, ...).
+**Custom properties.** The transform never names a custom property itself.
+It asks for a *target* (an I14Y field such as `dataset.issued`), and
+`dataspot.fields` in the profile says which property feeds it and in which
+format the value is stored (`date` reads epoch milliseconds as well as ISO
+dates, `url_last_segment` takes the code from the end of a URL, ...). A target
+can also get a fixed value (`{ value = "PUBLIC" }`) or be switched off
+(`{ property = "" }`). The targets, their built-in sources and the formats are
+listed in [docs/mappings.md](docs/mappings.md#configurable-sources); the
+profile is checked against them on start-up.
+
+**Hooks.** For differences a setting cannot describe, `dataspot.hooks` names
+operator code (`"module:function"` or `"file.py:function"`) that runs after
+the built-in transform on each finished I14Y model and returns it changed,
+unchanged or `None` (leave the record out). The result is validated again; a
+failing hook makes only that record invalid (stage `hook`). Contract and an
+example: [`src/metadataswiss_connector/sources/dataspot/hooks.py`](src/metadataswiss_connector/sources/dataspot/hooks.py),
+[`deploy/operator/hooks/example.py`](deploy/operator/hooks/example.py).
 
 ## Running the pipeline
 

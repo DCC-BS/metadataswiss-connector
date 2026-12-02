@@ -11,7 +11,7 @@ No network: the Staatskalender lookup (``fetch_agency``) is stubbed.
 import pytest
 
 from metadataswiss_connector.dcat.lookups import Lookups
-from metadataswiss_connector.sources.dataspot import transform
+from metadataswiss_connector.sources.dataspot import fields, transform
 from metadataswiss_connector.sources.dataspot.enrichment import DataspotEnrichment
 from metadataswiss_connector.sources.dataspot.source import dataspot_source
 
@@ -310,4 +310,4 @@ class TestCustomPropertyColumn:
         ],
     )
     def test_follows_dlt_naming(self, name, column):
-        assert transform._custom_property_column(name) == column
+        assert fields.property_column(name) == column

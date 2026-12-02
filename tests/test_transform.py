@@ -6,7 +6,7 @@ Tests the pure mapping ``flat record + children + lookups
 """
 
 from metadataswiss_connector.dcat.lookups import Lookups
-from metadataswiss_connector.sources.dataspot import transform
+from metadataswiss_connector.sources.dataspot import fields, transform
 from metadataswiss_connector.sources.dataspot import constants
 from metadataswiss_connector.dcat.i14y_models import (
     CodeListConceptInput,
@@ -373,14 +373,20 @@ class TestMaxCodeLength:
 
 
 class TestDataserviceAccessRights:
+    """Built-in source: the URL in ``i14y_api_access_rights``, last segment."""
+
     def test_code_from_url_tail(self):
         record = {
             "custom_properties__i14y_api_access_rights": "https://example.org/PUBLIC/"
         }
-        assert transform._dataservice_access_rights(record).code == "PUBLIC"
+        assert fields.read(record, {}, "data_service", "access_rights") == "PUBLIC"
 
-    def test_missing_yields_empty_code(self):
-        assert transform._dataservice_access_rights({}).code == ""
+    def test_missing_yields_no_code(self):
+        # No empty code: the required field stays unset, so the record
+        # fails validation naming accessRights instead of being published
+        # with an empty code.
+        assert fields.read({}, {}, "data_service", "access_rights") is None
+        assert transform._code(None) is None
 
 
 class TestOtherInstanceProfile:

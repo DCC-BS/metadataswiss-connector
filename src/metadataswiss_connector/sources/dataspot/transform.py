@@ -1,10 +1,15 @@
-"""Dataspot-specific field mapping to I14Y DCAT format."""
+"""Dataspot-specific field mapping to I14Y DCAT format.
 
-from dlt.common.normalizers.naming.snake_case import NamingConvention
+Custom properties are never named here: ``fields.read(record, children,
+<resource>, <target>)`` returns the value of a target according to the
+instance profile (``dataspot.fields``), already converted from the format
+the instance stores it in. This module decides how such a value becomes an
+I14Y field, which is the same for every Dataspot instance.
+"""
 
 from metadataswiss_connector.dcat import builders as dcat
 from metadataswiss_connector.dcat.lookups import Lookups, published_ids_table
-from metadataswiss_connector.sources.dataspot import mappings
+from metadataswiss_connector.sources.dataspot import fields, mappings
 from metadataswiss_connector.sources.dataspot.profile import get_profile
 from metadataswiss_connector.sources.dataspot.structure import (
     build_dataset_shacl_turtle,
@@ -34,21 +39,6 @@ from metadataswiss_connector.dcat.i14y_models import (
 )
 
 
-_naming = NamingConvention()
-
-
-def _custom_property_column(name: str) -> str:
-    """Raw-table column that holds the Dataspot custom property ``name``.
-
-    dlt flattens ``customProperties.<name>`` to
-    ``custom_properties__<name>`` and snake-cases the name on the way
-    (``stateCalendarId`` -> ``state_calendar_id``). Needed wherever a
-    property name comes from the instance profile instead of being
-    spelled out as a column in this module.
-    """
-    return f"custom_properties__{_naming.normalize_identifier(name)}"
-
-
 def _ml(value: str | None) -> MultiLanguageModel | None:
     """``dcat.multi_language`` in the content language of the instance."""
     return dcat.multi_language(value, lang=get_profile().language)
@@ -75,8 +65,8 @@ def transform_to_dataset(
         lookups: per-run view over the cross-reference tables (e.g.
                  ``collections``, ``dataset_collection_path``,
                  ``collection_agencies``, ``collection_data_owners``).
-        publisher: I14Y publisher identifier (e.g. "Basel-Stadt").
-                   Configured globally via I14Y_PUBLISHER_IDENTIFIER env var.
+        publisher: I14Y publisher identifier of the deployment, from the
+                   I14Y_PUBLISHER_IDENTIFIER env var.
     """
     profile = get_profile()
     tags = children.get("tags", [])
@@ -113,31 +103,31 @@ def transform_to_dataset(
         publisher=IdentifierInputModel(identifier=publisher),
         responsible_person=EmailInputModel(email=profile.responsible.person_email),
         responsible_deputy=EmailInputModel(email=profile.responsible.deputy_email),
-        access_rights=CodeInputModel(code="PUBLIC"),
+        access_rights=_code(fields.read(record, children, "dataset", "access_rights")),
         confidentiality_person=mappings.confidentiality_person(
-            children.get("custom_properties__personal_data", [])
+            fields.read(record, children, "dataset", "personal_data")
         ),
-        issued=dcat.epoch_ms_to_datetime(
-            record.get("custom_properties__publication_date")
-        ),
-        modified=dcat.epoch_ms_to_datetime(record.get("custom_properties__last_update")),
+        issued=fields.read(record, children, "dataset", "issued"),
+        modified=fields.read(record, children, "dataset", "modified"),
         frequency=dcat.frequency(record.get("accrual_periodicity")),
         keywords=_keywords(tags),
         themes=mappings.themes(
-            children.get("custom_properties__topics", []),
-            record.get("custom_properties__geo_category"),
+            fields.read(record, children, "dataset", "topics"),
+            fields.read(record, children, "dataset", "geo_category"),
         ),
         spatial=[record["spatial"]] if record.get("spatial") else None,
         temporal_coverage=dcat.temporal_coverage(record.get("temporal_start"), record.get("temporal_end")),
         contact_points=contact_points or None,
         languages=[CodeInputModel(code=profile.language)],
         retention_period_complement=mappings.retention_period_complement(
-            record.get("custom_properties__retention_period"),
-            record.get("custom_properties__retention_justification"),
+            fields.read(record, children, "dataset", "retention_period"),
+            fields.read(record, children, "dataset", "retention_justification"),
         ),
-        landing_pages=dcat.landing_pages(record.get("custom_properties__i14y_dataset_landing_page")) or None,
-        version=record.get("custom_properties__i14y_dataset_version"),
-        version_notes=_ml(record.get("custom_properties__i14y_dataset_version_notes")),
+        landing_pages=_resources(
+            fields.read(record, children, "dataset", "landing_page")
+        ),
+        version=fields.read(record, children, "dataset", "version"),
+        version_notes=_ml(fields.read(record, children, "dataset", "version_notes")),
         distributions=distributions or None,
     )
     if structure_ttl:
@@ -242,7 +232,7 @@ def _contact_points_from_kontaktstelle_override(
     if contact.provider != "staatskalender":
         return None
     sk_id = record.get(
-        _custom_property_column(contact.staatskalender.override_property)
+        fields.property_column(contact.staatskalender.override_property)
     )
     if sk_id is None:
         return None
@@ -281,25 +271,22 @@ def transform_to_dataservice(
         responsible_person=EmailInputModel(email=profile.responsible.person_email),
         responsible_deputy=EmailInputModel(email=profile.responsible.deputy_email),
         serves_datasets=_resolve_serves_datasets(record["id"], lookups) or None,
-        access_rights=_dataservice_access_rights(record),
-        issued=dcat.epoch_ms_to_datetime(
-            record.get("custom_properties__publication_date")
+        access_rights=_code(
+            fields.read(record, children, "data_service", "access_rights")
         ),
-        modified=dcat.epoch_ms_to_datetime(record.get("custom_properties__last_update")),
+        issued=fields.read(record, children, "data_service", "issued"),
+        modified=fields.read(record, children, "data_service", "modified"),
         keywords=_keywords(tags),
         contact_points=contact_points or None,
-        landing_pages=dcat.landing_pages(
-            record.get("custom_properties__i14y_api_landing_page")
-        )
-        or None,
-        endpoint_urls=_dataservice_resource_list(
-            record, children, "custom_properties__i14y_api_endpoint_url"
-        )
-        or None,
-        endpoint_descriptions=_dataservice_resource_list(
-            record, children, "custom_properties__i14y_api_endpoint_description"
-        )
-        or None,
+        landing_pages=_resources(
+            fields.read(record, children, "data_service", "landing_page")
+        ),
+        endpoint_urls=_resources(
+            fields.read(record, children, "data_service", "endpoint_url")
+        ),
+        endpoint_descriptions=_resources(
+            fields.read(record, children, "data_service", "endpoint_description")
+        ),
     )
 
 
@@ -331,34 +318,15 @@ def _resolve_serves_datasets(
     ]
 
 
-def _dataservice_access_rights(record: dict) -> CodeInputModel:
-    """Map ``custom_properties__i14y_api_access_rights`` to an I14Y code.
-
-    The source carries the value as a URL whose final path segment is the
-    I14Y code (e.g. ``.../PUBLIC`` → ``PUBLIC``).
-    """
-    raw = str(record.get("custom_properties__i14y_api_access_rights") or "").rstrip("/")
-    code = raw.rsplit("/", 1)[-1]
-    return CodeInputModel(code=code)
+def _code(code: str | None) -> CodeInputModel | None:
+    """I14Y code input, or ``None`` so a missing required code fails
+    validation with the field name instead of publishing an empty code."""
+    return CodeInputModel(code=code) if code else None
 
 
-def _dataservice_resource_list(
-    record: dict, children: dict[str, list], field: str
-) -> list[ResourceModel]:
-    """Build a list of ResourceModel URIs from a custom-property field.
-
-    dlt flattens scalar custom properties to a column on the parent record
-    and list-valued ones to a child table; we accept either shape so the
-    transform doesn't need to know which form dataspot returns for these
-    endpoint fields.
-    """
-    child_values = children.get(field, [])
-    if child_values:
-        return [ResourceModel(uri=str(v)) for v in child_values if v]
-    scalar = record.get(field)
-    if scalar:
-        return [ResourceModel(uri=str(scalar))]
-    return []
+def _resources(uris: list[str]) -> list[ResourceModel] | None:
+    """I14Y resource list from URIs read by ``fields.read``; ``None`` if empty."""
+    return [ResourceModel(uri=uri) for uri in uris] or None
 
 
 def transform_to_concept(

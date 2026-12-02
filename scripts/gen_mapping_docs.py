@@ -1,12 +1,17 @@
 """Generate Markdown documentation for the Dataspot -> I14Y mappings.
 
-Two sections are produced into ``docs/mappings.md``:
+Three sections are produced into ``docs/mappings.md``:
 
 1. **Field mappings** - which I14Y model field each Dataspot source field
    feeds, extracted from the transform functions in ``transform.py`` via
    ``ast``. Local variables inside a transform are resolved so the source
    field is surfaced even when it is computed into a local first.
-2. **Vocabulary mappings** - the controlled-vocabulary code tables in
+   Custom properties are read through ``fields.read(record, children,
+   <resource>, <target>)``; such a call is documented with the built-in
+   source of that target from ``fields.TARGETS``.
+2. **Configurable sources** - every target of the instance profile's
+   ``fields`` section, rendered from ``fields.TARGETS``.
+3. **Vocabulary mappings** - the controlled-vocabulary code tables in
    ``mappings.py``. Their human-readable labels live only in trailing
    comments (``"001": "117",  # Bevoelkerung -> Einwohner``), so we parse
    the *source* (data via ``ast``, label comments via ``tokenize``) rather
@@ -26,6 +31,11 @@ import sys
 import tokenize
 from dataclasses import dataclass
 from pathlib import Path
+
+from metadataswiss_connector.sources.dataspot.fields import (
+    FORMAT_DESCRIPTIONS,
+    TARGETS,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _DATASPOT = (
@@ -75,7 +85,12 @@ _BUILTIN_NOISE = {
     "sorted", "str", "len", "max", "min", "list", "set", "dict",
     "float", "int", "tuple", "bool", "super", "any", "all", "enumerate",
 }
-_EXCLUDE_CALLS = _MODEL_NAMES | _BUILTIN_NOISE
+# Helpers in ``transform.py`` that only wrap a value into a model.
+_WRAPPERS = {"_code", "_resources"}
+_EXCLUDE_CALLS = _MODEL_NAMES | _BUILTIN_NOISE | _WRAPPERS
+# Call through which the transforms read a custom property per the
+# instance profile: ``fields.read(record, children, <resource>, <target>)``.
+_FIELDS_READ = "fields.read"
 # Parameters that are plumbing, not a documentable data source.
 _STRUCTURAL_PARAMS = {"record", "children", "raw", "lookups"}
 # Local name the transforms bind the instance profile to
@@ -147,7 +162,11 @@ _FIELD_INTRO = (
     "lists the source fields read from the record; `(child)` marks a 1:n "
     "child table, `(param)` a pipeline parameter, `(profile)` a value from "
     "the instance profile of the deployment, and a quoted/bare value is "
-    "a constant or computed expression. **Transform** lists the helper "
+    "a constant or computed expression. A custom property marked "
+    "`(profile fields.<resource>.<target>)` is the built-in source of that "
+    "target; a deployment can name another property or a fixed value (see "
+    "*Configurable sources* below), and `<format> format` names how the "
+    "value is read. **Transform** lists the helper "
     "functions applied (the `dcat.` module prefix is dropped; `mappings.*` is "
     "kept as it points at the vocabulary tables below). A `-` in *Transform* "
     "with a `-` source means the field is computed by the listed helper - see "
@@ -247,6 +266,8 @@ def _analyze_value(
     child_keys: list[str] = []
     param_refs: list[str] = []
     profile_refs: list[str] = []
+    # (resource, target) of every ``fields.read`` call.
+    field_refs: list[tuple[str, str]] = []
     # Inner links of an already recorded profile chain (``profile.a`` inside
     # ``profile.a.b``); ``ast.walk`` yields the outer attribute first.
     profile_inner: set[int] = set()
@@ -263,7 +284,20 @@ def _analyze_value(
     work = [value]
     while work:
         for node in ast.walk(work.pop()):
-            if isinstance(node, ast.Call):
+            if isinstance(node, ast.Call) and _dotted(node.func) == _FIELDS_READ:
+                resource = _str_constant(node.args[2]) if len(node.args) > 3 else None
+                target = _str_constant(node.args[3]) if len(node.args) > 3 else None
+                if resource is None or target is None:
+                    raise SystemExit(
+                        f"{_FIELDS_READ}() needs constant resource and target "
+                        f"arguments: {ast.unparse(node)}"
+                    )
+                _add(field_refs, (resource, target))
+                get_keys.update({resource, target})
+                meta = TARGETS[resource][target]
+                fmt = meta.default_format or meta.formats[0]
+                _add(transforms, f"{fmt} format")
+            elif isinstance(node, ast.Call):
                 is_get = (
                     isinstance(node.func, ast.Attribute)
                     and node.func.attr == "get"
@@ -319,6 +353,14 @@ def _analyze_value(
     parts = [f"`{_esc(k)}`" for k in record_keys]
     parts += [f"`{_esc(k)}` (child)" for k in child_keys]
     parts += [f"`{p}` (param)" for p in param_refs]
+    for resource, target in field_refs:
+        meta = TARGETS[resource][target]
+        source = (
+            f'`"{_esc(meta.default_value)}"`'
+            if meta.default_value is not None
+            else f"`{_esc(meta.default_property or '')}`"
+        )
+        parts.append(f"{source} (profile `fields.{resource}.{target}`)")
     parts += [f"`{p}` (profile)" for p in profile_refs]
     parts += [f"`{c}`" for c in const_refs]
     for text in str_consts:
@@ -399,6 +441,72 @@ def _render_field_section(tree: ast.Module) -> list[str]:
             sections.append(f"> {fm.note}")
 
     _warn_undocumented_funcs(tree, documented)
+    return sections
+
+
+# --------------------------------------------------------------------------
+# Configurable sources (fields.TARGETS)
+# --------------------------------------------------------------------------
+_SOURCES_INTRO = (
+    "Where the custom-property fields above come from. Each target can be "
+    "pointed at another custom property, read in another format, given a "
+    "fixed value, or switched off, in the `fields` section of the instance "
+    "profile (see `profiles/example.toml`). **Built-in source** is the "
+    "Basel-Stadt convention used when the profile says nothing. *List* "
+    "targets accept a single value or a list; *required* targets cannot be "
+    "switched off because I14Y rejects the record without them."
+)
+
+_RESOURCE_TITLES = {
+    "dataset": "Datasets (`fields.dataset`)",
+    "data_service": "Data services (`fields.data_service`)",
+    "structure": "Dataset structure (`fields.structure`)",
+}
+
+
+def _render_sources_section() -> list[str]:
+    sections = ["## Configurable sources", _SOURCES_INTRO]
+    for resource, targets in TARGETS.items():
+        rows = [
+            "| Target | I14Y field | Built-in source | Formats | Notes |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for name, meta in targets.items():
+            if meta.default_value is not None:
+                source = f'value `"{_esc(meta.default_value)}"`'
+            else:
+                source = f"property `{_esc(meta.default_property or '')}`"
+            default_fmt = meta.default_format or meta.formats[0]
+            formats = ", ".join(
+                f"**`{f}`**" if f == default_fmt else f"`{f}`" for f in meta.formats
+            )
+            notes = [_esc(meta.description)]
+            if meta.many:
+                notes.append("list")
+            if meta.required:
+                notes.append("required")
+            rows.append(
+                f"| `{name}` | `{meta.i14y_field}` | {source} | {formats} | "
+                + "; ".join(notes)
+                + " |"
+            )
+        sections.append(f"### {_RESOURCE_TITLES.get(resource, resource)}")
+        sections.append("\n".join(rows))
+
+    used = {f for targets in TARGETS.values() for t in targets.values() for f in t.formats}
+    rows = ["| Format | Reads |", "| --- | --- |"]
+    rows += [
+        f"| `{name}` | {text} |"
+        for name, text in FORMAT_DESCRIPTIONS.items()
+        if name in used
+    ]
+    sections.append("### Formats")
+    sections.append(
+        "The built-in format of each target is shown in bold above. A "
+        "profile that names a property without a format gets the first "
+        "format listed for the target."
+    )
+    sections.append("\n".join(rows))
     return sections
 
 
@@ -582,13 +690,15 @@ GENERATED FILE - DO NOT EDIT BY HAND.
 Regenerate with: uv run python scripts/gen_mapping_docs.py
 Sources of truth:
   src/metadataswiss_connector/sources/dataspot/transform.py
+  src/metadataswiss_connector/sources/dataspot/fields.py
   src/metadataswiss_connector/sources/dataspot/mappings.py
 -->
 
 # Dataspot to I14Y mappings
 
 How Dataspot records are mapped into the I14Y DCAT format: the field-level
-mapping per record type, then the controlled-vocabulary code tables. Run
+mapping per record type, the custom-property sources a deployment can
+configure, then the controlled-vocabulary code tables. Run
 `uv run python scripts/gen_mapping_docs.py` to refresh.
 """
 
@@ -600,6 +710,7 @@ def build_markdown() -> str:
 
     sections = [_HEADER.rstrip()]
     sections += _render_field_section(transform_tree)
+    sections += _render_sources_section()
     sections += _render_vocab_section(mapping_tree, trailing, standalone)
     return "\n\n".join(sections).rstrip() + "\n"
 

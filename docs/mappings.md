@@ -3,18 +3,20 @@ GENERATED FILE - DO NOT EDIT BY HAND.
 Regenerate with: uv run python scripts/gen_mapping_docs.py
 Sources of truth:
   src/metadataswiss_connector/sources/dataspot/transform.py
+  src/metadataswiss_connector/sources/dataspot/fields.py
   src/metadataswiss_connector/sources/dataspot/mappings.py
 -->
 
 # Dataspot to I14Y mappings
 
 How Dataspot records are mapped into the I14Y DCAT format: the field-level
-mapping per record type, then the controlled-vocabulary code tables. Run
+mapping per record type, the custom-property sources a deployment can
+configure, then the controlled-vocabulary code tables. Run
 `uv run python scripts/gen_mapping_docs.py` to refresh.
 
 ## Field mappings
 
-How each I14Y model field is populated from a Dataspot source record. **I14Y field** is the model constructor keyword. **Dataspot source** lists the source fields read from the record; `(child)` marks a 1:n child table, `(param)` a pipeline parameter, `(profile)` a value from the instance profile of the deployment, and a quoted/bare value is a constant or computed expression. **Transform** lists the helper functions applied (the `dcat.` module prefix is dropped; `mappings.*` is kept as it points at the vocabulary tables below). A `-` in *Transform* with a `-` source means the field is computed by the listed helper - see that helper's docstring for specifics.
+How each I14Y model field is populated from a Dataspot source record. **I14Y field** is the model constructor keyword. **Dataspot source** lists the source fields read from the record; `(child)` marks a 1:n child table, `(param)` a pipeline parameter, `(profile)` a value from the instance profile of the deployment, and a quoted/bare value is a constant or computed expression. A custom property marked `(profile fields.<resource>.<target>)` is the built-in source of that target; a deployment can name another property or a fixed value (see *Configurable sources* below), and `<format> format` names how the value is read. **Transform** lists the helper functions applied (the `dcat.` module prefix is dropped; `mappings.*` is kept as it points at the vocabulary tables below). A `-` in *Transform* with a `-` source means the field is computed by the listed helper - see that helper's docstring for specifics.
 
 ### Dataset - Dataspot data product to I14Y dataset
 
@@ -31,21 +33,21 @@ _Built by `transform_to_dataset()` -> `DcatDatasetInputModel`._
 | `publisher` | `publisher` (param) | - |
 | `responsible_person` | `responsible.person_email` (profile) | - |
 | `responsible_deputy` | `responsible.deputy_email` (profile) | - |
-| `access_rights` | `"PUBLIC"` | - |
-| `confidentiality_person` | `custom_properties__personal_data` (child) | mappings.confidentiality_person |
-| `issued` | `custom_properties__publication_date` | epoch_ms_to_datetime |
-| `modified` | `custom_properties__last_update` | epoch_ms_to_datetime |
+| `access_rights` | `"PUBLIC"` (profile `fields.dataset.access_rights`) | code format |
+| `confidentiality_person` | `personal_data` (profile `fields.dataset.personal_data`) | mappings.confidentiality_person, code format |
+| `issued` | `publication_date` (profile `fields.dataset.issued`) | date format |
+| `modified` | `last_update` (profile `fields.dataset.modified`) | date format |
 | `frequency` | `accrual_periodicity` | frequency |
 | `keywords` | `tags` (child) | keywords |
-| `themes` | `custom_properties__geo_category`, `custom_properties__topics` (child) | mappings.themes |
+| `themes` | `topics` (profile `fields.dataset.topics`), `geo_category` (profile `fields.dataset.geo_category`) | mappings.themes, code format |
 | `spatial` | `spatial` | - |
 | `temporal_coverage` | `temporal_start`, `temporal_end` | temporal_coverage |
 | `contact_points` | `id` | _organizational_unit_contact_points, _contact_points_from_kontaktstelle_override |
 | `languages` | `language` (profile) | - |
-| `retention_period_complement` | `custom_properties__retention_period`, `custom_properties__retention_justification` | mappings.retention_period_complement |
-| `landing_pages` | `custom_properties__i14y_dataset_landing_page` | landing_pages |
-| `version` | `custom_properties__i14y_dataset_version` | - |
-| `version_notes` | `custom_properties__i14y_dataset_version_notes` | multi_language |
+| `retention_period_complement` | `retention_period` (profile `fields.dataset.retention_period`), `retention_justification` (profile `fields.dataset.retention_justification`) | mappings.retention_period_complement, text format |
+| `landing_pages` | `i14y_dataset_landing_page` (profile `fields.dataset.landing_page`) | url format |
+| `version` | `i14y_dataset_version` (profile `fields.dataset.version`) | text format |
+| `version_notes` | `i14y_dataset_version_notes` (profile `fields.dataset.version_notes`) | multi_language, text format |
 | `distributions` | `distributions` (child) | _map_distribution |
 
 > When the dataset has structure components, a SHACL/Turtle structure is emitted as a sidecar payload (`extras['structure']`, built by `build_dataset_shacl_turtle`).
@@ -65,14 +67,14 @@ _Built by `transform_to_dataservice()` -> `DataServiceInputModel`._
 | `responsible_person` | `responsible.person_email` (profile) | - |
 | `responsible_deputy` | `responsible.deputy_email` (profile) | - |
 | `serves_datasets` | `id` | _resolve_serves_datasets |
-| `access_rights` | - | _dataservice_access_rights |
-| `issued` | `custom_properties__publication_date` | epoch_ms_to_datetime |
-| `modified` | `custom_properties__last_update` | epoch_ms_to_datetime |
+| `access_rights` | `i14y_api_access_rights` (profile `fields.data_service.access_rights`) | url_last_segment format |
+| `issued` | `publication_date` (profile `fields.data_service.issued`) | date format |
+| `modified` | `last_update` (profile `fields.data_service.modified`) | date format |
 | `keywords` | `tags` (child) | keywords |
 | `contact_points` | `id` | _organizational_unit_contact_points |
-| `landing_pages` | `custom_properties__i14y_api_landing_page` | landing_pages |
-| `endpoint_urls` | `"custom_properties__i14y_api_endpoint_url"` | _dataservice_resource_list |
-| `endpoint_descriptions` | `"custom_properties__i14y_api_endpoint_description"` | _dataservice_resource_list |
+| `landing_pages` | `i14y_api_landing_page` (profile `fields.data_service.landing_page`) | url format |
+| `endpoint_urls` | `i14y_api_endpoint_url` (profile `fields.data_service.endpoint_url`) | url format |
+| `endpoint_descriptions` | `i14y_api_endpoint_description` (profile `fields.data_service.endpoint_description`) | url format |
 
 ### Concept - Dataspot enumeration to I14Y code list
 
@@ -110,6 +112,57 @@ _Built by `_map_distribution()` -> `DcatDistributionInputModel`._
 | `identifier` | `id` | - |
 | `issued` | `date_created` | epoch_ms_to_datetime |
 | `format` | `format` | file_format |
+
+## Configurable sources
+
+Where the custom-property fields above come from. Each target can be pointed at another custom property, read in another format, given a fixed value, or switched off, in the `fields` section of the instance profile (see `profiles/example.toml`). **Built-in source** is the Basel-Stadt convention used when the profile says nothing. *List* targets accept a single value or a list; *required* targets cannot be switched off because I14Y rejects the record without them.
+
+### Datasets (`fields.dataset`)
+
+| Target | I14Y field | Built-in source | Formats | Notes |
+| --- | --- | --- | --- | --- |
+| `issued` | `issued` | property `publication_date` | **`date`** | Publication date |
+| `modified` | `modified` | property `last_update` | **`date`** | Date of the last update |
+| `access_rights` | `accessRights` | value `"PUBLIC"` | **`code`**, `url_last_segment` | I14Y access-rights code (PUBLIC, RESTRICTED, ...); required |
+| `personal_data` | `confidentialityPerson` | property `personal_data` | **`code`** | Personal-data classification, translated by `vocab.personal_data`; list |
+| `topics` | `themes` | property `topics` | **`code`** | Topic codes, translated by `vocab.topic_to_theme`; list |
+| `geo_category` | `themes` | property `geo_category` | **`code`** | Geo category, translated by `vocab.geo_category_to_theme` |
+| `retention_period` | `retentionPeriodComplement` | property `retention_period` | **`text`** | Retention period in years |
+| `retention_justification` | `retentionPeriodComplement` | property `retention_justification` | **`text`** | Justification of the retention period |
+| `landing_page` | `landingPages` | property `i14y_dataset_landing_page` | **`url`** | Landing page(s); list |
+| `version` | `version` | property `i14y_dataset_version` | **`text`** | Version |
+| `version_notes` | `versionNotes` | property `i14y_dataset_version_notes` | **`text`** | Version notes |
+
+### Data services (`fields.data_service`)
+
+| Target | I14Y field | Built-in source | Formats | Notes |
+| --- | --- | --- | --- | --- |
+| `issued` | `issued` | property `publication_date` | **`date`** | Publication date |
+| `modified` | `modified` | property `last_update` | **`date`** | Date of the last update |
+| `access_rights` | `accessRights` | property `i14y_api_access_rights` | `code`, **`url_last_segment`** | I14Y access-rights code (PUBLIC, RESTRICTED, ...); required |
+| `landing_page` | `landingPages` | property `i14y_api_landing_page` | **`url`** | Landing page(s); list |
+| `endpoint_url` | `endpointUrls` | property `i14y_api_endpoint_url` | **`url`** | Endpoint URL(s); list |
+| `endpoint_description` | `endpointDescriptions` | property `i14y_api_endpoint_description` | **`url`** | URL(s) of the endpoint description; list |
+
+### Dataset structure (`fields.structure`)
+
+| Target | I14Y field | Built-in source | Formats | Notes |
+| --- | --- | --- | --- | --- |
+| `required` | `sh:minCount` | property `required` | **`mandatory`**, `boolean` | Whether a structure component is mandatory. Read from the composition; only used when the attribute itself does not say. |
+
+### Formats
+
+The built-in format of each target is shown in bold above. A profile that names a property without a format gets the first format listed for the target.
+
+| Format | Reads |
+| --- | --- |
+| `text` | the value as text |
+| `code` | a code, taken as is (e.g. looked up in a `vocab` table) |
+| `url` | a URL; surrounding whitespace is removed |
+| `url_last_segment` | the last path segment of a URL (`.../access-right/PUBLIC` -> `PUBLIC`) |
+| `date` | epoch milliseconds, an ISO-8601 date or a timestamp |
+| `boolean` | yes/no, true/false, ja/nein, oui/non, 1/0 |
+| `mandatory` | Dataspot's `MANDATORY` / `OPTIONAL` |
 
 ## Vocabulary mappings
 

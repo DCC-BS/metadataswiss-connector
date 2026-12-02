@@ -66,6 +66,9 @@ services:
       # directory in its place and the code server refuses to start with
       # "Instance profile ... cannot be read".
       - ./profile.toml:/opt/connector/profile.toml:ro
+      # Optional: your own hook code (see hooks/example.py and
+      # [dataspot.hooks] in the profile). Create ./hooks first.
+      # - ./hooks:/opt/connector/hooks:ro
     depends_on:
       postgres:
         condition: service_healthy

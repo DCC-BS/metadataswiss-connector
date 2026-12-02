@@ -22,15 +22,24 @@ at import) keeps the package importable without any configuration.
 from __future__ import annotations
 
 import os
+import re
 import string
 import tomllib
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from metadataswiss_connector.config import profile_path
+from metadataswiss_connector.sources.dataspot import fields
 
 # Profile schema versions this code understands. Bump when a change to the
 # schema is not backwards compatible, so an outdated profile fails loudly
@@ -286,6 +295,149 @@ class Vocab(_Section):
         return {label.strip().lower(): xsd for label, xsd in value.items()}
 
 
+class FieldSpec(_Section):
+    """Source of one field-mapping target (see ``fields.TARGETS``).
+
+    Either a custom ``property`` (optionally with a ``format``) or a fixed
+    ``value`` used for every record. ``property = ""`` switches the target
+    off: the I14Y field stays empty.
+    """
+
+    property: str | None = None
+    value: str | int | float | bool | None = None
+    # ``None``: the first format the target accepts.
+    format: str | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> "FieldSpec":
+        if (self.property is None) == (self.value is None):
+            raise ValueError(
+                'set exactly one of "property" (read from the record) or '
+                '"value" (fixed for every record); property = "" switches '
+                "the field off"
+            )
+        return self
+
+
+def _default_spec(resource: str, target: str) -> FieldSpec:
+    meta = fields.TARGETS[resource][target]
+    if meta.default_value is not None:
+        return FieldSpec(value=meta.default_value, format=meta.default_format)
+    return FieldSpec(property=meta.default_property, format=meta.default_format)
+
+
+class _FieldSection(_Section):
+    """One resource's targets. Subclasses set ``resource`` and declare one
+    ``FieldSpec`` per entry of ``fields.TARGETS[resource]``."""
+
+    resource: ClassVar[str]
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _fits_target(cls, spec: FieldSpec, info: ValidationInfo) -> FieldSpec:
+        target = fields.TARGETS[cls.resource][info.field_name]
+        fmt = fields.effective_format(cls.resource, info.field_name, spec.format)
+        if fmt not in target.formats:
+            known = "" if fmt in fields.FORMATS else " (unknown format)"
+            raise ValueError(
+                f'format "{fmt}"{known} is not allowed here; use one of: '
+                + ", ".join(target.formats)
+            )
+        if target.required and spec.value is None and not spec.property:
+            raise ValueError(
+                f"cannot be switched off: I14Y requires {target.i14y_field}"
+            )
+        if spec.value is not None:
+            try:
+                converted = fields.convert(fmt, spec.value)
+            except fields.FormatError as exc:
+                raise ValueError(f"value is not a valid {fmt}: {exc}") from None
+            if converted is None:
+                raise ValueError("value must not be empty")
+        return spec
+
+
+class DatasetFields(_FieldSection):
+    """Sources of the I14Y dataset fields (``fields.TARGETS["dataset"]``)."""
+
+    resource: ClassVar[str] = "dataset"
+
+    issued: FieldSpec = _default_spec("dataset", "issued")
+    modified: FieldSpec = _default_spec("dataset", "modified")
+    access_rights: FieldSpec = _default_spec("dataset", "access_rights")
+    personal_data: FieldSpec = _default_spec("dataset", "personal_data")
+    topics: FieldSpec = _default_spec("dataset", "topics")
+    geo_category: FieldSpec = _default_spec("dataset", "geo_category")
+    retention_period: FieldSpec = _default_spec("dataset", "retention_period")
+    retention_justification: FieldSpec = _default_spec("dataset", "retention_justification")
+    landing_page: FieldSpec = _default_spec("dataset", "landing_page")
+    version: FieldSpec = _default_spec("dataset", "version")
+    version_notes: FieldSpec = _default_spec("dataset", "version_notes")
+
+
+class DataServiceFields(_FieldSection):
+    """Sources of the I14Y data-service fields."""
+
+    resource: ClassVar[str] = "data_service"
+
+    issued: FieldSpec = _default_spec("data_service", "issued")
+    modified: FieldSpec = _default_spec("data_service", "modified")
+    access_rights: FieldSpec = _default_spec("data_service", "access_rights")
+    landing_page: FieldSpec = _default_spec("data_service", "landing_page")
+    endpoint_url: FieldSpec = _default_spec("data_service", "endpoint_url")
+    endpoint_description: FieldSpec = _default_spec("data_service", "endpoint_description")
+
+
+class StructureFields(_FieldSection):
+    """Sources of the dataset-structure (SHACL) fields."""
+
+    resource: ClassVar[str] = "structure"
+
+    required: FieldSpec = _default_spec("structure", "required")
+
+
+class Fields(_Section):
+    """Which custom property feeds which I14Y field, and in which format.
+
+    Every target defaults to the Basel-Stadt convention; a profile lists
+    only what differs. See ``fields.TARGETS`` for the targets and
+    ``fields.FORMATS`` for the formats.
+    """
+
+    dataset: DatasetFields = DatasetFields()
+    data_service: DataServiceFields = DataServiceFields()
+    structure: StructureFields = StructureFields()
+
+
+_HOOK_SPEC = re.compile(r"^.+:[A-Za-z_][A-Za-z0-9_]*$")  # split at the last ":" (C:/...)
+
+
+class Hooks(_Section):
+    """Operator code that adjusts records after the built-in transform.
+
+    Each hook is ``"module:function"`` (an importable module) or
+    ``"file.py:function"``; see ``hooks.py`` for the contract. Unset: no
+    hook, the built-in result is published as is.
+    """
+
+    # Directories put on ``sys.path`` and searched for relative ``.py``
+    # files, e.g. a directory mounted into the container.
+    paths: tuple[str, ...] = ()
+    dataset: str | None = None
+    data_service: str | None = None
+    concept: str | None = None
+
+    @field_validator("dataset", "data_service", "concept")
+    @classmethod
+    def _is_spec(cls, value: str | None) -> str | None:
+        if value is not None and not _HOOK_SPEC.match(value):
+            raise ValueError(
+                'must be "module:function" or "file.py:function", e.g. '
+                '"canton_hooks:adjust_dataset"'
+            )
+        return value
+
+
 class DataspotProfile(_Section):
     """Modelling conventions of one Dataspot instance."""
 
@@ -305,6 +457,8 @@ class DataspotProfile(_Section):
     responsible: Responsible = Responsible()
     text: Text = Text()
     vocab: Vocab = Vocab()
+    fields: Fields = Fields()
+    hooks: Hooks = Hooks()
 
 
 class _ProfileFile(_Section):

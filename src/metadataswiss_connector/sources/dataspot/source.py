@@ -9,6 +9,7 @@ from dlt.sources.rest_api import rest_api_resources
 
 logger = logging.getLogger(__name__)
 
+from metadataswiss_connector.sources.dataspot import fields, hooks
 from metadataswiss_connector.sources.dataspot.auth import build_auth
 from metadataswiss_connector.sources.dataspot.constants import (
     DATATYPE_KIND_ENUMERATION,
@@ -213,6 +214,9 @@ def dataspot_source(
     instance profile - see ``profile.py``.
     """
     profile = get_profile()
+    # A broken hook should stop the code location from loading, like a
+    # broken profile, not fail record by record in the transform.
+    hooks.check_configured()
     # Scheme names are free text in Dataspot (spaces, umlauts), so they are
     # percent-encoded before being used as a URL path segment.
     products_scheme = quote(profile.schemes.data_products, safe="")
@@ -520,6 +524,7 @@ def dataspot_source(
         calls. ``replace`` semantics: a structure that loses an attribute
         in Dataspot must lose it on the I14Y side too.
         """
+        required_property = fields.source_property("structure", "required")
         for composition in _as_list(items):
             attr_href = (
                 composition.get("_links", {}).get("composedOf", {}).get("href")
@@ -561,8 +566,12 @@ def dataspot_source(
                 "composition_label": composition.get("label"),
                 "composition_title": composition.get("title"),
                 "composition_description": composition.get("description"),
+                # Raw value; read with the profile's format in
+                # structure.py (``fields.structure.required``).
                 "composition_required": (
-                    composition.get("customProperties", {}).get("required")
+                    composition.get("customProperties", {}).get(required_property)
+                    if required_property
+                    else None
                 ),
                 "attribute_id": attribute.get("id"),
                 "attribute_label": attribute.get("label"),

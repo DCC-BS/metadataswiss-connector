@@ -59,6 +59,27 @@ def _summarize_input(value: object) -> str:
     return text
 
 
+class RecordRejected(Exception):
+    """A step after the model was built rejected the record.
+
+    Counted and reported like a ``ValidationError`` from the transform, but
+    under its own ``stage`` (e.g. ``"hook"``) so the invalid-records report
+    says where the record failed. ``field_errors`` has the shape of
+    :func:`_field_errors`.
+    """
+
+    def __init__(self, stage: str, field_errors: list[dict]):
+        self.stage = stage
+        self.field_errors = field_errors
+        super().__init__(
+            "; ".join(f"{fe['field']}={fe['message']}" for fe in field_errors)
+        )
+
+    @classmethod
+    def from_validation_error(cls, stage: str, exc: ValidationError) -> "RecordRejected":
+        return cls(stage, _field_errors(exc))
+
+
 def _field_errors(exc: ValidationError) -> list[dict]:
     """Structured per-field errors for grouping in the alert email."""
     out: list[dict] = []
@@ -114,7 +135,8 @@ def run_transform_resource(
     sibling tables before they reach the transform — used by the
     pipeline to expose e.g. the published-ID maps from sync state.
 
-    Returns a stats dict ``{valid, invalid, raw_rows, loaded_tables}`` so
+    Returns a stats dict ``{valid, invalid, skipped, raw_rows,
+    loaded_tables}`` so
     callers (e.g. Dagster assets) can surface it as materialization
     metadata and run validation-rate checks against it.
     """
@@ -123,7 +145,7 @@ def run_transform_resource(
         destination=destination,
         dataset_name="i14y_dcat",
     )
-    stats: dict = {"valid": 0, "invalid": 0, "invalid_details": []}
+    stats: dict = {"valid": 0, "invalid": 0, "skipped": 0, "invalid_details": []}
     load_info = pipeline_dcat.run(
         _read_and_transform(
             pipeline_raw, resource_name, spec.transform,
@@ -141,6 +163,10 @@ def run_transform_resource(
     return {
         "valid": stats["valid"],
         "invalid": stats["invalid"],
+        # Records a source deliberately leaves out (e.g. an instance hook
+        # returning None). Not part of raw_rows, which is the base of the
+        # validation rate.
+        "skipped": stats.get("skipped", 0),
         "raw_rows": stats["valid"] + stats["invalid"],
         "loaded_tables": loaded_tables,
         "invalid_details": stats["invalid_details"],
@@ -161,7 +187,10 @@ def _read_and_transform(
 
     The transform function returns a typed Pydantic model; we serialise
     with ``by_alias=True`` so the DuckDB column names (and any future
-    JSON POST body) match the I14Y camelCase contract exactly.
+    JSON POST body) match the I14Y camelCase contract exactly. It may also
+    return ``None`` to leave the record out (counted as ``skipped``) or
+    raise :class:`RecordRejected` (counted as invalid, like a
+    ``ValidationError``).
     """
     with pipeline.sql_client() as client:
         children_by_parent = load_scalar_children(
@@ -191,8 +220,11 @@ def _read_and_transform(
                     result = transform_fn(
                         record, children, lookups=lookups, publisher=publisher
                     )
-                except ValidationError as exc:
-                    field_errors = _field_errors(exc)
+                except (ValidationError, RecordRejected) as exc:
+                    if isinstance(exc, RecordRejected):
+                        field_errors, stage = exc.field_errors, exc.stage
+                    else:
+                        field_errors, stage = _field_errors(exc), "transform"
                     error_summary = "; ".join(
                         f"{fe['field']}={fe['message']}" for fe in field_errors
                     )
@@ -201,13 +233,21 @@ def _read_and_transform(
                         stats.setdefault("invalid_details", []).append({
                             "id": record.get("id"),
                             "title": _record_title(record),
-                            "stage": "transform",
+                            "stage": stage,
                             "errors": error_summary,
                             "field_errors": field_errors,
                         })
                     logger.warning(
                         "Skipping invalid %s record id=%r: %s",
                         table_name, record.get("id"), error_summary,
+                    )
+                    continue
+                if result is None:
+                    if stats is not None:
+                        stats["skipped"] = stats.get("skipped", 0) + 1
+                    logger.info(
+                        "Leaving out %s record id=%r (transform returned None)",
+                        table_name, record.get("id"),
                     )
                     continue
                 if isinstance(result, tuple):

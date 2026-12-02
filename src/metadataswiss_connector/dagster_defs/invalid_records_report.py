@@ -17,12 +17,14 @@ from metadataswiss_connector.config import dataspot_web_base
 # Human labels for the pipeline stage an issue surfaced at. ``extract``
 # = the source API refused to deliver part of a record (it is published
 # incomplete); ``transform`` = the record failed local validation against
-# the I14Y contract; ``publish`` = I14Y's API rejected the request. All
-# are fixed in dataspot, but the distinction tells maintainers where to
-# look.
+# the I14Y contract; ``hook`` = the deployment's own hook code failed or
+# produced an invalid record; ``publish`` = I14Y's API rejected the
+# request. Most are fixed in dataspot (hook failures in the hook), but the
+# distinction tells maintainers where to look.
 _STAGE_LABELS = {
     "extract": "Extraction",
     "transform": "Validation",
+    "hook": "Instance hook",
     "publish": "I14Y publish",
 }
 

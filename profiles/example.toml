@@ -146,3 +146,62 @@ retention_justification_label = "Begründung"
 # Labels are matched case-insensitively.
 # [dataspot.vocab.datatype_label_to_xsd]
 # "ganzzahl" = "xsd:integer"
+
+# --- Custom properties (optional) --------------------------------------------
+#
+# Which custom property feeds which I14Y field. Each entry is one of:
+#
+#   { property = "name" }                     read the property, default format
+#   { property = "name", format = "date" }    read it in the given format
+#   { value = "PUBLIC" }                      the same fixed value for every record
+#   { property = "" }                         switch the field off (stays empty)
+#
+# Write the property name as it appears in Dataspot; camelCase and
+# snake_case are treated alike. List-valued properties need no special
+# setting. Only list what differs from the built-in source - the full list
+# of targets, their built-in sources and the formats is in docs/mappings.md
+# ("Configurable sources").
+#
+# Formats: text, code, url, url_last_segment (`.../access-right/PUBLIC` ->
+# `PUBLIC`), date (epoch milliseconds or ISO-8601), boolean (yes/no,
+# ja/nein, true/false, 1/0), mandatory (Dataspot's MANDATORY/OPTIONAL).
+
+# [dataspot.fields.dataset]
+# issued = { property = "publicationDate", format = "date" }
+# modified = { property = "lastUpdate", format = "date" }
+# access_rights = { value = "PUBLIC" }      # or { property = "...", format = "code" }
+# personal_data = { property = "personal_data" }
+# topics = { property = "topics" }
+# geo_category = { property = "" }          # not used in this catalog
+# retention_period = { property = "retention_period" }
+# retention_justification = { property = "retention_justification" }
+# landing_page = { property = "landingPage", format = "url" }
+# version = { property = "version" }
+# version_notes = { property = "versionNotes" }
+
+# [dataspot.fields.data_service]
+# issued = { property = "publicationDate", format = "date" }
+# modified = { property = "lastUpdate", format = "date" }
+# access_rights = { property = "accessRights", format = "url_last_segment" }
+# landing_page = { property = "landingPage", format = "url" }
+# endpoint_url = { property = "endpointUrl", format = "url" }
+# endpoint_description = { property = "endpointDescription", format = "url" }
+
+# Read from a composition when its attribute does not say whether it is
+# mandatory.
+# [dataspot.fields.structure]
+# required = { property = "required", format = "mandatory" }
+
+# --- Hooks (optional) ----------------------------------------------------------
+#
+# Your own Python function, run after the built-in transform on each record,
+# for differences the settings above cannot describe. "module:function" or
+# "file.py:function"; the contract is in deploy/operator/hooks/example.py and
+# docs/operations.md. With Docker, mount the directory (see
+# deploy/operator/docker-compose.yml) and list it in `paths`.
+#
+# [dataspot.hooks]
+# paths = ["/opt/connector/hooks"]
+# dataset = "example:adjust_dataset"
+# data_service = "example:adjust_data_service"
+# concept = "example:adjust_concept"

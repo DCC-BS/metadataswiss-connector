@@ -1,4 +1,5 @@
 from metadataswiss_connector.registry import CatalogSource, ResourceSpec
+from metadataswiss_connector.sources.dataspot.hooks import with_hook
 from metadataswiss_connector.sources.dataspot.source import (
     dataspot_source,
     drain_extract_skips,
@@ -15,7 +16,7 @@ dataspot_catalog_source = CatalogSource(
     drain_extract_skips=drain_extract_skips,
     resources={
         "data_products": ResourceSpec(
-            transform_to_dataset,
+            with_hook("dataset", transform_to_dataset),
             kind="dataset",
             # ``distributions`` resolves from the broad ``data_products_all``
             # extract resource, so its parent-ref column is
@@ -32,7 +33,7 @@ dataspot_catalog_source = CatalogSource(
             ),
         ),
         "data_services": ResourceSpec(
-            transform_to_dataservice,
+            with_hook("data_service", transform_to_dataservice),
             kind="dataservice",
             lookups=(
                 "dataset_collection_path",
@@ -43,7 +44,7 @@ dataspot_catalog_source = CatalogSource(
             ),
         ),
         "code_lists": ResourceSpec(
-            transform_to_concept,
+            with_hook("concept", transform_to_concept),
             kind="concept",
             lookups=("code_list_entries",),
         ),

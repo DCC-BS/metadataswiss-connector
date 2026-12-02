@@ -1,0 +1,22 @@
+# An instance whose custom properties are named and formatted differently
+# from Basel-Stadt. Only the field mapping differs; everything else keeps
+# the built-in defaults so the tests isolate ``dataspot.fields``.
+profile_version = 1
+
+[dataspot.fields.dataset]
+# camelCase on purpose: dlt snake-cases property names.
+issued = { property = "veroeffentlichtAm" }                       # ISO date as text
+modified = { property = "aktualisiert_am", format = "date" }
+access_rights = { property = "zugriff", format = "url_last_segment" }
+personal_data = { property = "personendaten" }
+topics = { property = "themen" }
+geo_category = { property = "" }                                  # switched off
+landing_page = { property = "webseite" }
+version = { value = "1.0" }                                       # fixed value
+
+[dataspot.fields.data_service]
+access_rights = { property = "zugriff" }                          # already a code
+endpoint_url = { property = "endpunkte" }
+
+[dataspot.fields.structure]
+required = { property = "pflicht", format = "boolean" }

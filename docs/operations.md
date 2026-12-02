@@ -51,26 +51,30 @@ list is only sent to I14Y if its custom property `publish_on_i14y` is `yes`
 stay off I14Y, and a record whose value changes away from `yes` is removed
 from I14Y on the next run.
 
-**Custom properties of data products.** The transform reads the following
-custom properties under these names. Unlike the settings above they are not
-configurable yet; if your instance uses different names, create these
-properties or contact the maintainers. The connector stores property names in
-snake_case, so `publicationDate` and `publication_date` are the same property.
+**Custom properties of data products.** Several I14Y fields are filled from
+custom properties. By default the connector expects the Basel-Stadt names and
+formats below; map your own in the `fields` section of the profile (step 3).
 
-| Property | Becomes on I14Y |
-| --- | --- |
-| `publication_date`, `last_update` | `issued`, `modified` |
-| `topics` | Dataset themes (BFS theme codes `001`–`024`) |
-| `geo_category` | Dataset theme (eCH-166 category) |
-| `personal_data` | `confidentialityPerson` |
-| `retention_period`, `retention_justification` | `retentionPeriodComplement` |
-| `i14y_dataset_landing_page`, `i14y_dataset_version`, `i14y_dataset_version_notes` | Landing page, version, version notes |
-| `i14y_api_access_rights`, `i14y_api_landing_page`, `i14y_api_endpoint_url`, `i14y_api_endpoint_description` | Access rights, landing page and endpoints of a data service |
+| Built-in property | Becomes on I14Y | Profile setting |
+| --- | --- | --- |
+| `publication_date`, `last_update` (epoch milliseconds) | `issued`, `modified` | `fields.dataset.issued`, `.modified` (same for `fields.data_service`) |
+| — (always `PUBLIC`) | Dataset `accessRights` | `fields.dataset.access_rights` |
+| `topics` | Dataset themes (BFS theme codes `001`–`024`) | `fields.dataset.topics` |
+| `geo_category` | Dataset theme (eCH-166 category) | `fields.dataset.geo_category` |
+| `personal_data` | `confidentialityPerson` | `fields.dataset.personal_data` |
+| `retention_period`, `retention_justification` | `retentionPeriodComplement` | `fields.dataset.retention_period`, `.retention_justification` |
+| `i14y_dataset_landing_page`, `i14y_dataset_version`, `i14y_dataset_version_notes` | Landing page, version, version notes | `fields.dataset.landing_page`, `.version`, `.version_notes` |
+| `i14y_api_access_rights` (a URL ending in the code) | Data service `accessRights` | `fields.data_service.access_rights` |
+| `i14y_api_landing_page`, `i14y_api_endpoint_url`, `i14y_api_endpoint_description` | Landing page and endpoints of a data service | `fields.data_service.landing_page`, `.endpoint_url`, `.endpoint_description` |
 
-All of them are optional on the record; a missing property leaves the I14Y
-field empty. The full field-by-field mapping and the code tables for themes
-and personal data are on the [Mappings](mappings.md) page. If your codes
-differ, replace the tables in the profile (`vocab.*`).
+For each one, note the name of the property in your catalog and how the value
+is stored (a date as epoch milliseconds or as text, access rights as a code
+or as a URL, ...). A field you do not have can be switched off or given a
+fixed value. All of them except the access rights are optional on the record;
+a missing property leaves the I14Y field empty. The full list of settings and
+formats is under *Configurable sources* on the [Mappings](mappings.md) page.
+If your codes for themes or personal data differ, replace the tables in the
+profile (`vocab.*`).
 
 **Contact points.** I14Y shows a contact point per dataset. It is taken from
 the dataset's nearest ancestor collection with the organisational-unit
@@ -121,6 +125,49 @@ access_key_header = ""    # the instance needs no Dataspot access key
 ```
 
 Then only `SOURCES__DATASPOT__CLIENT_ID` and `..._CLIENT_SECRET` are needed.
+
+**Custom properties.** Map the properties you noted in step 2, for example:
+
+```toml
+[dataspot.fields.dataset]
+issued = { property = "veroeffentlichtAm", format = "date" }   # ISO date as text
+access_rights = { property = "zugriff", format = "code" }       # already PUBLIC/RESTRICTED/...
+geo_category = { property = "" }                                # not used here
+version = { value = "1.0" }                                     # same for every record
+```
+
+A property name that does not exist in your catalog is not an error - the
+field simply stays empty. Check the transformed records after the first run
+(section 4).
+
+**Hooks (only if needed).** Some differences cannot be described with
+settings: a value that has to be combined from two properties, or a rule
+such as "datasets below this collection are restricted". For those, write a
+hook - a Python function that receives each finished I14Y record and returns
+it changed, unchanged, or `None` to leave it out:
+
+1. Copy [`deploy/operator/hooks/example.py`](https://github.com/DCC-BS/metadataswiss-connector/blob/main/deploy/operator/hooks/example.py)
+   into a `hooks/` directory next to `docker-compose.yml` and adapt it.
+2. Uncomment the `./hooks` volume in `docker-compose.yml`.
+3. Name the function in the profile:
+
+   ```toml
+   [dataspot.hooks]
+   paths = ["/opt/connector/hooks"]
+   dataset = "example:adjust_dataset"     # also: data_service, concept
+   ```
+
+A hook that cannot be loaded stops the code location from loading, with the
+reason in `docker compose logs connector_code`. A hook that fails on a record
+makes only that record invalid; it shows up with stage `hook` in the
+transform metadata and the invalid-records e-mail. Records a hook leaves out
+are counted as `skipped_records` and, if they were published before, removed
+from I14Y - like a record that opted out. Keep hooks deterministic: a value
+that changes on every run (such as the current time) re-publishes the record
+on every run.
+
+A hook is code that runs with the connector's credentials. Review it like
+any other code you deploy.
 
 ## 4. First start
 
@@ -205,3 +252,6 @@ records the connector published (dry run by default).
   compose file binds it to `127.0.0.1` on purpose. To reach it from elsewhere,
   put a reverse proxy with authentication in front of it.
 - The image contains no credentials; everything is supplied at runtime.
+- Hooks (`./hooks`) run inside the connector with access to its credentials.
+  Only mount code you have reviewed, and keep the directory writable only by
+  the account running Docker.

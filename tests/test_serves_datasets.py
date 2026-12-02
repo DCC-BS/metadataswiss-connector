@@ -197,9 +197,20 @@ class TestResolveServesDatasets:
         assert [str(r.id) for r in result] == [UUID_B, UUID_Z]
 
 
+def _api_record() -> dict:
+    return {
+        "id": "api-1",
+        "label": "Tiefbau API",
+        "description": "x",
+        "custom_properties__i14y_api_access_rights": (
+            "http://publications.europa.eu/resource/authority/access-right/PUBLIC"
+        ),
+    }
+
+
 class TestTransformToDataserviceServesDatasets:
     def test_serves_datasets_serialised_under_alias(self):
-        record = {"id": "api-1", "label": "Tiefbau API", "description": "x"}
+        record = _api_record()
         lookups = Lookups({
             "dataservice_serves_datasets": [
                 {"dataservice_id": "api-1", "dataset_id": "ds-1"},
@@ -216,7 +227,7 @@ class TestTransformToDataserviceServesDatasets:
     def test_no_link_omits_field(self):
         # No matching row -> servesDatasets stays None and drops out of the
         # payload (exclude_none).
-        record = {"id": "api-1", "label": "Tiefbau API", "description": "x"}
+        record = _api_record()
         lookups = Lookups({
             "dataservice_serves_datasets": [
                 {"dataservice_id": "api-other", "dataset_id": "ds-1"},

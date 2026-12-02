@@ -90,12 +90,13 @@ def _transformed_title(record: dict) -> str | None:
     """Best-effort human title from an already-transformed I14Y record.
 
     Datasets/data services carry a multi-language ``title`` dict, concepts
-    a ``name`` dict; fall back to German then any language.
+    a ``name`` dict; the first non-empty language wins (the connector
+    publishes one language per deployment).
     """
     for key in ("title", "name"):
         value = record.get(key)
         if isinstance(value, dict):
-            return value.get("de") or next(iter(value.values()), None)
+            return next((text for text in value.values() if text), None)
         if value:
             return str(value)
     return None

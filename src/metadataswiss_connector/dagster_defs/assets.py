@@ -172,6 +172,7 @@ def _build_transformed(source: CatalogSource, resource_name: str) -> AssetsDefin
                 "raw_rows": stats["raw_rows"],
                 "valid_records": stats["valid"],
                 "invalid_records": stats["invalid"],
+                "skipped_records": stats.get("skipped", 0),
                 "loaded_tables": stats["loaded_tables"],
                 # JSON-encoded so the invalid-records sensor can read it
                 # back from the materialization event verbatim.
